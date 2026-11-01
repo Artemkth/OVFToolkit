@@ -2,6 +2,8 @@
 #include<variant>
 #include<algorithm>
 #include<vector>
+#include<array>
+#include<string>
 #include<utility>
 #include<iomanip>
 #include<cstdint>
@@ -25,9 +27,11 @@ namespace VField
     { return paramToken(parameter, version).value(); }
 
     //next a specification for OVF 'recepies' is required!
-    using FieldSpecifier = 
-    //                         isRequireda *or* is to be outputed in this instance        
-            std::pair<std::variant<bool, bool (*)(const OVFHeader&)>, std::vector<OVFParameter>>;
+    using ReqFunc_t = bool (*)(const OVFHeader&);
+    struct FieldSpecifier {
+      std::variant<bool, ReqFunc_t> isRequired;
+      std::vector<OVFParameter> paramVect;
+    };
     using CookingStep = 
         std::variant<
             std::string,   //a comment to be left in file
