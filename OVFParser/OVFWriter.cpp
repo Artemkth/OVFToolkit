@@ -147,7 +147,7 @@ namespace VField
           (append(I, entries), ...);
         }(std::index_sequence_for<RecipeEntry<N>...>{});
 
-        return out;
+        return result;
       }
 
     template<OVFVersion v>
@@ -195,14 +195,6 @@ namespace VField
         return out.good();
     }
 
-    //comment overload
-    template<OVFVersion v>
-    std::string writeStep(std::ostream& out, const std::string& str)
-    {
-      out << "## " << str << "\n"; 
-      return {};
-    }
-
     bool getBoolPredRes(const OVFHeader& head, OptPred_t pred)
     {
       return std::visit([&head](const auto& token)->bool{
@@ -213,28 +205,6 @@ namespace VField
               return token(head);
           }, pred);
     }
-
-    //field overload
-    template<OVFVersion v, const auto& fieldsList, std::size_t I>
-      std::string writeStep(std::ostream& out, const OVFHeader& head)
-      {
-        std::string log{};
-        constexpr auto& fields { std::get<I>(fieldsList) };
-
-        const bool isRequired { getBoolPredRes(head, fields.isRequired) };
-        const bool isPermitted{ getBoolPredRes(head, fields.outIfAvailable) };
-
-        if (isRequired || isPermitted)
-        {
-          const auto wrRes {
-            writeFieldList<
-              T,
-              std::make_index_sequence<std::tuple_size_v<T>{}>{}
-            >(out, head)}; 
-        }
-
-        return log;
-      }
 
     //first defining the rules for writing out a header using make_array helper template
     inline InternalWriteResult writeHeader(std::ostream& out, OVFVersion version,
