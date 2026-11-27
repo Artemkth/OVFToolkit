@@ -1,4 +1,3 @@
-#include<map>
 #include<variant>
 #include<algorithm>
 #include<vector>
@@ -11,6 +10,7 @@
 #include<format>
 #include<mutex>
 #include<limits>
+#include<format>
 #include"OVFWriter.h"
 #include"OVFDictionary.h"
 //endian conversion
@@ -20,6 +20,8 @@
 #include <windows.h>
 #include <winioctl.h>
 #endif
+
+using std::operator""sv;
 
 namespace VField
 {
@@ -35,17 +37,19 @@ namespace VField
     //first specification for 
     template<std::size_t N>
       struct RecipeEntry {
-        static constexpr auto param_cnt{N};
-
         std::array<OVFParameter, N> params;
         OptPred_t skipped {false};
         OptPred_t required{true};
       };
+    //comment specialization
     template<>
-      class RecipeEntry<0> : std::string_view
+      struct RecipeEntry<0>
       {
-        static constexpr std::size_t param_cnt {0ul};
-        using std::string_view::string_view;
+        std::array<std::string_view, 1> params;
+        const OptPred_t skipped {false};
+        const OptPred_t required{true};
+
+        constexpr RecipeEntry(std::string_view text): params({text}) {}
       };
 
     template<std::size_t N>
@@ -115,49 +119,81 @@ namespace VField
                 OVFParameter::Xbase,  OVFParameter::Ybase,  OVFParameter::Zbase
             }, .skipped=hasIrregMesh
         },
-        rntry{.params={OVFParameter::Pcount}, .required=hasRectMesh},
+        rntry{.params={OVFParameter::Pcount}, .skipped=hasRectMesh},
         rntry{"Miscellaneous data:"},
         rntry{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
                         OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }}
     );
 
+    //turn recipes into serialized representation with following pairs:
+    struct StepDescriptor {
+      std::variant<OVFParameter, std::string_view> target;
+      std::size_t entry_id; //number in HeaderRecipe array to fetch required or skipped
+    };
+
+    template<std::size_t... N>
+      constexpr auto flattenRecipe(RecipeEntry<N>... entries)
+      {
+        std::array<StepDescriptor, (entries.params.size() + ... + 0)> result;
+        auto out = result.begin();
+
+        auto append = [&](std::size_t id, const auto& entry)
+        {
+          out = std::ranges::transform(entry.params, out, 
+              [id](auto param){return StepDescriptor{param, id}; }).out;
+        };
+
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+          (append(I, entries), ...);
+        }(std::index_sequence_for<RecipeEntry<N>...>{});
+
+        return out;
+      }
+
+    template<OVFVersion v>
+      constexpr auto HeaderRecipeFlat = std::apply( flattenRecipe ,HeaderRecipe<v>);
+
+    inline auto strip(std::string_view s) -> std::string_view
+    {
+      constexpr auto ws {" \t\r\n"sv};
+      const auto first = s.find_first_not_of(ws);
+      if( first == s.npos ) //if it is white spaces all through, just return empty
+        return {};
+
+      return s.substr(first, s.find_last_not_of(ws) - first + 1);
+    }
+    auto splitLines(std::string_view text)
+    { return text | std::views::split("\n"sv) | std::views::transform([](auto r) {return strip({r.begin(), r.end()});}); }
     //then some of the functions to write warious parts of header
-    template<const auto& list, std::size_t I>
+    template<OVFVersion ver, const auto& list, std::size_t I>
     inline bool writeField(std::ostream& out, const OVFHeader& header)
     {
-        const auto p {list[I]};
-        const auto ver {header.version()};
-        if( p != OVFParameter::Mtype && !header.contains<p>() )
-          return false;
-        //first handling special cases of Description(multiline string output), and Meshtype (predefined string)
-        if constexpr( p == OVFParameter::Desc)
+        constexpr StepDescriptor desc { list[I] };
+        constexpr auto target  { desc.target };
+
+        if constexpr( std::holds_alternative<std::string_view>(target) )
         {
-          //TODO: very bad code which will get railed by Windows \r\n needs to be split+strip
-            std::string desc = header.requireAs<std::string>(p);
-            std::regex pat("(.+?)\\s*(?:\n|$)", std::regex_constants::ECMAScript);
-            std::smatch sm;
-            while(!desc.empty() && std::regex_search(desc, sm, pat))
-            {
-                out << "# " << getName(ver, p) << ": ";
-                out << sm[1].str() << "\n";
-                desc = sm.suffix();
-            }
-        }
-        else if constexpr(p == OVFParameter::Mtype)
-        {
-            out << "# " << getName(ver, p) << ": ";
-            out << (header.meshType() == MeshType::Rectangular?  "rectangular" : "irregular") << "\n";
+          for ( const auto line: splitLines(std::get<std::string_view>(target)) )
+          { out << std::format("## {}\n", line); }
         }
         else
         {
-          out << "# " << getName(ver, p) << ": ";
-          out << header.lookup<p>() <<'\n';
+          constexpr auto p {  std::get<OVFParameter> (target) };
+          constexpr auto token { getName(ver, p) };
+
+          if constexpr( p == OVFParameter::Desc )
+          {
+              for (const auto line: splitLines(header.lookup<p>()) )
+              { out << std::format("# {}: {}\n", token, line); }
+          }
+          else if constexpr( p == OVFParameter::Mtype )
+          { out << std::format("# {}: {}\n", token, header.meshType() == MeshType::Rectangular? "rectangular" : "irregular"); }
+          else
+              out << std::format("# {}: {}\n", token, header.lookup<p>() );
         }
+
         return out.good();
     }
-    template<const auto& list, std::size_t... I>
-      auto writeFieldList(std::ostream& out, const OVFHeader& head)
-      { return std::array{(writeField<list, I>(out, head), ...)}; }
 
     //comment overload
     template<OVFVersion v>
