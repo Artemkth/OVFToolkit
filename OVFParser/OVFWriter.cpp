@@ -195,7 +195,7 @@ namespace VField
         return out.good();
     }
 
-    bool getBoolPredRes(const OVFHeader& head, OptPred_t pred)
+    inline bool getBoolPredRes(const OVFHeader& head, OptPred_t pred)
     {
       return std::visit([&head](const auto& token)->bool{
             using TokenType = std::remove_cvref_t<decltype(token)>;
@@ -206,79 +206,56 @@ namespace VField
           }, pred);
     }
 
-    //first defining the rules for writing out a header using make_array helper template
-    inline InternalWriteResult writeHeader(std::ostream& out, OVFVersion version,
-                                           const OVFHeader& header)
-    {
-        //start by finding a ruleset if possible
-        auto it = recepyIndex.find(version);
-        if(it == recepyIndex.end())
-            return std::unexpected("WriteHeader: Unknown or unimplemented version encountered, aborting!");
+    template<OVFVersion ver>
+      InternalWriteResult writeHeader(std::ostream& out, const OVFHeader& header)
+      {
+        constexpr auto& recipeListing { HeaderRecipeFlat<ver> };
 
-        //logger
-        std::string log {""};
-        for(const auto& rule: it->second)
-            switch(rule.index())
-            {
-            case(0)://string, easy!
-                out << "## " << std::get<std::string> (rule) << "\n";
-                break;
-            case(1)://other rule
-                {
-                    const auto& specifier = std::get<FieldSpecifier> (rule);
-                    const bool required { (specifier.first.index() == 0 && std::get<bool>(specifier.first)) ||
-                                          (specifier.first.index() == 1 && std::get<1>(specifier.first)(header)) };
-                    const bool optional { specifier.first.index() == 0 && !std::get<bool>(specifier.first) };
-                    //only have anything to do if 'required || optional'
-                    if(required || optional)
-                        for(const auto& p: specifier.second)
-                        {
-                            if(required && !header.contains(p))
-                            {
-                                std::format_to(std::back_inserter(log),
-                                    "{}WriteHeader: required field '{}' was not found!",
-                                    log.empty() ? "" : "\n", paramName(p));
-                                continue;
-                            }
-                            if(optional && !header.contains(p)) //falling through if it is just an option
-                                continue;
-                            writeField(out, header, version, p);
-                        }
-                    break;
-                }
-            }
-        if(!log.empty())
-            return std::unexpected(std::move(log));
-        return {};
-    }
+        static_assert(
+            std::ranges::none_of(ParamUniverse,
+              [&](const auto p) {
+                return std::ranges::count( recipeListing, decltype(StepDescriptor::target){p}, &StepDescriptor::target ) > 1;
+              }), "Each parameter must appear at most once per recipe!" );
 
-    //and a template binary data writer
-    template<typename T>
-    struct UintAnalogue {};
-    template<> struct UintAnalogue<float> {using type = std::uint32_t;};
-    template<> struct UintAnalogue<double> {using type = std::uint64_t;};
+        //check that version is consistent
+        assert(ver == header.version());
 
-    template<typename T>
-    inline void WriteBinaryData(std::ostream& out, const OVFVersion& version, const VField& field)
-    {
-        auto tVal {TestVal<T>};
-        std::vector<T> buff;
-        const T* outData = field.data<T>();
-        if( (boost::endian::order::native == boost::endian::order::little && version == OVFVersion::OVF1) ||
-                boost::endian::order::native == boost::endian::order::big )
-        {
-            buff = field.dataCopy<T>();
-            outData = buff.data();
-            boost::endian::endian_reverse_inplace( *reinterpret_cast<typename UintAnalogue<T>::type*>(&tVal) );
-        }
-        out.write(reinterpret_cast<const std::ostream::char_type*>(&tVal), 
-                sizeof(T)/sizeof(std::ostream::char_type));
-        for(T& value: buff)
-            boost::endian::endian_reverse_inplace(
-                *reinterpret_cast<typename UintAnalogue<T>::type*>(&value));
-        const char* outBuff = reinterpret_cast<const std::ostream::char_type*>(outData);
-        out.write(outBuff, static_cast<std::streamsize>(field.dataSizeBytes()));
-    }
+        const auto [skippedList, requiredList] = std::apply(
+            [&](const auto&... entries) {
+              return std::pair{
+                std::array<bool, sizeof...(entries)>{ getBoolPredRes(header, entries.skipped)... },
+                std::array<bool, sizeof...(entries)>{ getBoolPredRes(header, entries.required)...}
+              };
+            }, HeaderRecipe<ver> );
+
+        //check that all the needed outputs are there in the header, produce error otherwise
+        auto missingParameters {
+          std::views::filter( recipeListing, [&](const StepDescriptor& desc){
+                auto& [target, id] = desc;
+                return not std::holds_alternative<std::string_view>(target) and
+                       not skippedList[id] and requiredList[id] and
+                       not header.contains(std::get<OVFParameter>(target));
+              }) | std::views::transform( [](const StepDescriptor& desc) { return paramName( std::get<OVFParameter>(desc.target) ); } )
+        };
+        if (not missingParameters.empty())
+        { return std::unexpected{ std::format("Folowing parameters are required but are missing from the header: {:n:s}; aborting write!", missingParameters) }; }
+
+        //and finally output
+        const auto fileWriteSuccess{
+          [&]<std::size_t... I>(std::index_sequence<I...>){
+            //iterate over recipe steps
+            return ((skippedList[recipeListing[I].entry_id] //skip what is flagged for skip
+                                                      //as well as missing optional (not required) header items
+                     or (not requiredList[recipeListing[I].entry_id] and not header.contains( std::get<OVFParameter>(recipeListing[I].target) ))
+                     //protected by this point by previous check for missing parameters
+                     or writeField<ver, recipeListing, I>(out, header)) and ... );
+          }(std::make_index_sequence<recipeListing.size()>{})
+        };
+
+        if (not fileWriteSuccess)
+          return std::unexpected{"File system error during writing of the header! Abandoning!"};
+        else return {};
+      }
 
     WriteResult writeSegment(std::ostream& out, const VField& field)
     {
