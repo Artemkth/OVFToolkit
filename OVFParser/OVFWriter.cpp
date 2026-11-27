@@ -3,6 +3,7 @@
 #include<algorithm>
 #include<vector>
 #include<array>
+#include<type_traits>
 #include<string>
 #include<utility>
 #include<iomanip>
@@ -27,86 +28,111 @@ namespace VField
     { return paramToken(parameter, version).value(); }
 
     //next a specification for OVF 'recepies' is required!
-    using ReqFunc_t = bool (*)(const OVFHeader&);
-    struct FieldSpecifier {
-      std::variant<bool, ReqFunc_t> isRequired;
-      std::vector<OVFParameter> paramVect;
-    };
-    using CookingStep = 
-        std::variant<
-            std::string,   //a comment to be left in file
-            FieldSpecifier //or a rule for a specific field
-        >;
-    //when a cooking rule is reached it is outputed as comment if it is set as string,
-    //else a value at OVFParameter is considered for output. If variant holds 'false' outputting may
-    //be skipped if field is not set. If variant holds a predicate outputting will be attempted if it is 
-    //returning true for current header
+    //first the type to define optional header-dependant boolean
+    using HeadPred_t = bool (*)(const OVFHeader&);
+    using OptPred_t = std::variant<bool, HeadPred_t>;
 
+    //first specification for 
+    template<std::size_t N>
+      struct RecipeEntry {
+        static constexpr auto param_cnt{N};
+
+        std::array<OVFParameter, N> params;
+        OptPred_t skipped {false};
+        OptPred_t required{true};
+      };
+    template<>
+      class RecipeEntry<0> : std::string_view
+      {
+        static constexpr std::size_t param_cnt {0ul};
+        using std::string_view::string_view;
+      };
+
+    template<std::size_t N>
+      requires( N > 0 )
+      RecipeEntry(
+          OVFParameter (&&)[N],
+          OptPred_t = false,
+          OptPred_t = false
+          ) -> RecipeEntry<N>;
+
+    RecipeEntry(std::string_view) -> RecipeEntry<0>;
+
+    template<std::size_t N>
+      using rntry = RecipeEntry<N>;
+
+    template<std::size_t... N>
+      constexpr auto makeRecipe(RecipeEntry<N>... args)
+      { return std::tuple<RecipeEntry<N>...> {args...}; }
     //recepies for different version headers, executed sequentially
-    const std::vector<CookingStep> OVF1Recepy{
-        FieldSpecifier{true, {OVFParameter::Title}},
-        FieldSpecifier{false, {OVFParameter::Desc}},
-        "Data specifications:",
-        FieldSpecifier{true, {OVFParameter::Vunit, OVFParameter::Munit, OVFParameter::Vmult}},
-        "Grid specifications:",
-        FieldSpecifier{true, {OVFParameter::Mtype}},
-        FieldSpecifier{
-            [](const OVFHeader& head)
-            {return head.contains(OVFParameter::Mtype) && head.meshType() == MeshType::Rectangular;},
-            {
+    template<OVFVersion v>
+      requires (v != OVFVersion::Unknown)
+      constexpr auto HeaderRecipe {std::tuple<>{}};
+
+    //common helpers
+    //writers should not be called on undefined mesh by design, hence the assert
+    inline bool hasRectMesh(const OVFHeader& head)
+    { assert( head.contains(OVFParameter::Mtype) ); return head.meshType() == MeshType::Rectangular; }
+    inline bool hasIrregMesh(const OVFHeader& head)
+    { assert( head.contains(OVFParameter::Mtype) ); return head.meshType() == MeshType::Irregular; }
+
+    template<>
+    constexpr auto HeaderRecipe<OVFVersion::OVF1> = makeRecipe(
+        rntry{{OVFParameter::Title}},
+        rntry{.params={OVFParameter::Desc}, .required=false},
+        rntry{"Data specifications:"},
+        rntry{{OVFParameter::Vunit, OVFParameter::Munit, OVFParameter::Vmult}},
+        rntry{"Grid specifications:"},
+        rntry{{OVFParameter::Mtype}},
+        rntry{
+            .params={
                 OVFParameter::Xnodes, OVFParameter::Ynodes, OVFParameter::Znodes,
                 OVFParameter::Xstep,  OVFParameter::Ystep,  OVFParameter::Zstep,
                 OVFParameter::Xbase,  OVFParameter::Ybase,  OVFParameter::Zbase
-            }
+            },
+            .skipped=hasIrregMesh
         },
-        FieldSpecifier{
-            [](const OVFHeader& head)
-            {return head.contains(OVFParameter::Mtype) && head.meshType() == MeshType::Irregular;},
-            {OVFParameter::Pcount}
+        rntry{
+            .params={OVFParameter::Pcount},
+            .skipped=hasRectMesh
         },
-        "Miscellaneous data:",
-        FieldSpecifier{true,  { OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
-                                OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }},
-        FieldSpecifier{false, { OVFParameter::Bound, OVFParameter::Vmin, OVFParameter::Vmax }}
-    };
-    const std::vector<CookingStep> OVF2Recepy{
-        FieldSpecifier{true, {OVFParameter::Title}},
-        FieldSpecifier{false, {OVFParameter::Desc}},
-        "Data specifications:",
-        FieldSpecifier{true, {OVFParameter::Vlabels, OVFParameter::Vdim, OVFParameter::Vunit, OVFParameter::Munit}},
-        "Grid specifications:",
-        FieldSpecifier{true, {OVFParameter::Mtype}},
-        FieldSpecifier{
-            [](const OVFHeader& head)
-            {return head.contains(OVFParameter::Mtype) && head.meshType() == MeshType::Rectangular;},
-            {
+        rntry{"Miscellaneous data:"},
+        rntry{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
+                              OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }},
+        rntry{.params={ OVFParameter::Bound, OVFParameter::Vmin, OVFParameter::Vmax }, .required=false}
+    );
+    template<>
+    constexpr auto HeaderRecipe<OVFVersion::OVF2> = makeRecipe(
+        rntry{{OVFParameter::Title}},
+        rntry{.params={OVFParameter::Desc}, .required=false},
+        rntry{"Data specifications:"},
+        rntry{{OVFParameter::Vlabels, OVFParameter::Vdim, OVFParameter::Vunit, OVFParameter::Munit}},
+        rntry{"Grid specifications:"},
+        rntry{{OVFParameter::Mtype}},
+        rntry{.params={
                 OVFParameter::Xnodes, OVFParameter::Ynodes, OVFParameter::Znodes,
                 OVFParameter::Xstep,  OVFParameter::Ystep,  OVFParameter::Zstep,
                 OVFParameter::Xbase,  OVFParameter::Ybase,  OVFParameter::Zbase
-            }
+            }, .skipped=hasIrregMesh
         },
-        FieldSpecifier{
-            [](const OVFHeader& head)
-            {return head.contains(OVFParameter::Mtype) && head.meshType() == MeshType::Irregular;},
-            {OVFParameter::Pcount}
-        },
-        "Miscellaneous data:",
-        FieldSpecifier{true,  { OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
-                                OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }}
-    };
-    //It's a piece of cake to bake a pretty cake :D
-    //recepy index
-    const std::map<OVFVersion, const std::vector<CookingStep>&> recepyIndex{
-        {OVFVersion::OVF1, OVF1Recepy},
-        {OVFVersion::OVF2, OVF2Recepy}
-    };
+        rntry{.params={OVFParameter::Pcount}, .required=hasRectMesh},
+        rntry{"Miscellaneous data:"},
+        rntry{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
+                        OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }}
+    );
 
     //then some of the functions to write warious parts of header
-    inline void writeField(std::ostream& out, const OVFHeader& header, OVFVersion ver, const OVFParameter p)
+    template<const auto& list, std::size_t I>
+    inline bool writeField(std::ostream& out, const OVFHeader& header)
     {
+        const auto p {list[I]};
+        const auto ver {header.version()};
+        if( p != OVFParameter::Mtype && !header.contains<p>() )
+          return false;
         //first handling special cases of Description(multiline string output), and Meshtype (predefined string)
-        if( p == OVFParameter::Desc)
+        if constexpr( p == OVFParameter::Desc)
         {
+          //TODO: very bad code which will get railed by Windows \r\n needs to be split+strip
             std::string desc = header.requireAs<std::string>(p);
             std::regex pat("(.+?)\\s*(?:\n|$)", std::regex_constants::ECMAScript);
             std::smatch sm;
@@ -116,33 +142,63 @@ namespace VField
                 out << sm[1].str() << "\n";
                 desc = sm.suffix();
             }
-            return;
         }
-        if(p == OVFParameter::Mtype)
+        else if constexpr(p == OVFParameter::Mtype)
         {
             out << "# " << getName(ver, p) << ": ";
             out << (header.meshType() == MeshType::Rectangular?  "rectangular" : "irregular") << "\n";
-            return;
         }
-        //else
-        out << "# " << getName(ver, p) << ": ";
-        switch(paramType(p))
+        else
         {
-            case(ParameterType::Unsigned):
-                out << header.requireAs<std::size_t>(p);
-                break;
-            case(ParameterType::String):
-                out << header.requireAs<std::string>(p);
-                break;
-            case(ParameterType::Floating):
-                out << header.requireAs<double>(p);
-                break;
-            default:
-                //TODO: come up with something 
-                break;
+          out << "# " << getName(ver, p) << ": ";
+          out << header.lookup<p>() <<'\n';
         }
-        out << '\n';
+        return out.good();
     }
+    template<const auto& list, std::size_t... I>
+      auto writeFieldList(std::ostream& out, const OVFHeader& head)
+      { return std::array{(writeField<list, I>(out, head), ...)}; }
+
+    //comment overload
+    template<OVFVersion v>
+    std::string writeStep(std::ostream& out, const std::string& str)
+    {
+      out << "## " << str << "\n"; 
+      return {};
+    }
+
+    bool getBoolPredRes(const OVFHeader& head, OptPred_t pred)
+    {
+      return std::visit([&head](const auto& token)->bool{
+            using TokenType = std::remove_cvref_t<decltype(token)>;
+            if constexpr(std::is_same_v<TokenType, bool>)
+              return token;
+            else
+              return token(head);
+          }, pred);
+    }
+
+    //field overload
+    template<OVFVersion v, const auto& fieldsList, std::size_t I>
+      std::string writeStep(std::ostream& out, const OVFHeader& head)
+      {
+        std::string log{};
+        constexpr auto& fields { std::get<I>(fieldsList) };
+
+        const bool isRequired { getBoolPredRes(head, fields.isRequired) };
+        const bool isPermitted{ getBoolPredRes(head, fields.outIfAvailable) };
+
+        if (isRequired || isPermitted)
+        {
+          const auto wrRes {
+            writeFieldList<
+              T,
+              std::make_index_sequence<std::tuple_size_v<T>{}>{}
+            >(out, head)}; 
+        }
+
+        return log;
+      }
 
     //first defining the rules for writing out a header using make_array helper template
     inline InternalWriteResult writeHeader(std::ostream& out, OVFVersion version,
