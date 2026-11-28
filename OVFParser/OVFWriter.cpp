@@ -25,8 +25,7 @@ using std::operator""sv;
 
 namespace VField
 {
-    using InternalWriteResult = std::expected<void, std::string>;
-    inline std::string_view getName(OVFVersion version, OVFParameter parameter)
+    inline constexpr std::string_view getName(OVFVersion version, OVFParameter parameter)
     { return paramToken(parameter, version).value(); }
 
     //next a specification for OVF 'recepies' is required!
@@ -80,6 +79,8 @@ namespace VField
     inline bool hasIrregMesh(const OVFHeader& head)
     { assert( head.contains(OVFParameter::Mtype) ); return head.meshType() == MeshType::Irregular; }
 
+    constexpr auto SupportedVersions = std::array{OVFVersion::OVF1, OVFVersion::OVF2} ;
+
     template<>
     constexpr auto HeaderRecipe<OVFVersion::OVF1> = makeRecipe(
         rntry{{OVFParameter::Title}},
@@ -124,6 +125,12 @@ namespace VField
         rntry{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
                         OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }}
     );
+    
+    static_assert(
+        []<std::size_t... I>(std::index_sequence<I...>) {
+          return ( not std::is_same_v<std::remove_cvref_t<decltype(HeaderRecipe<SupportedVersions[I]>)>, std::tuple<>> and ...);
+        }(std::make_index_sequence<SupportedVersions.size()>{}),
+        "Every supported OVF version must have a header recipe!" );
 
     //turn recipes into serialized representation with following pairs:
     struct StepDescriptor {
@@ -151,7 +158,7 @@ namespace VField
       }
 
     template<OVFVersion v>
-      constexpr auto HeaderRecipeFlat = std::apply( flattenRecipe ,HeaderRecipe<v>);
+      constexpr auto HeaderRecipeFlat = std::apply( []<std::size_t... N>(RecipeEntry<N>... entries){return flattenRecipe(entries...);} ,HeaderRecipe<v>);
 
     inline auto strip(std::string_view s) -> std::string_view
     {
@@ -181,15 +188,21 @@ namespace VField
           constexpr auto p {  std::get<OVFParameter> (target) };
           constexpr auto token { getName(ver, p) };
 
-          if constexpr( p == OVFParameter::Desc )
-          {
-              for (const auto line: splitLines(header.lookup<p>()) )
-              { out << std::format("# {}: {}\n", token, line); }
-          }
-          else if constexpr( p == OVFParameter::Mtype )
+          if constexpr ( p == OVFParameter::Mtype )
           { out << std::format("# {}: {}\n", token, header.meshType() == MeshType::Rectangular? "rectangular" : "irregular"); }
-          else
-              out << std::format("# {}: {}\n", token, header.lookup<p>() );
+          else {
+            const auto expectedVal { header.lookup<p>() };
+            assert( expectedVal ); //should not be called on non-existing values by design
+            const auto& val { expectedVal.value().get() };
+
+            if constexpr( p == OVFParameter::Desc )
+            {
+              for (const auto line: splitLines(val) )
+              { out << std::format("# {}: {}\n", token, line); }
+            }
+            else
+              out << std::format("# {}: {}\n", token, val );
+          }
         }
 
         return out.good();
@@ -207,7 +220,7 @@ namespace VField
     }
 
     template<OVFVersion ver>
-      InternalWriteResult writeHeader(std::ostream& out, const OVFHeader& header)
+      WriteResult writeHeader(std::ostream& out, const OVFHeader& header)
       {
         constexpr auto& recipeListing { HeaderRecipeFlat<ver> };
 
@@ -238,7 +251,10 @@ namespace VField
               }) | std::views::transform( [](const StepDescriptor& desc) { return paramName( std::get<OVFParameter>(desc.target) ); } )
         };
         if (not missingParameters.empty())
-        { return std::unexpected{ std::format("Folowing parameters are required but are missing from the header: {:n:s}; aborting write!", missingParameters) }; }
+          return std::unexpected( 
+              WriteError{ WriteErrorCode::InvalidHeader,
+              std::format("Folowing parameters are required but are missing from the header: {:n:s}; aborting write!", missingParameters) }
+            ); 
 
         //and finally output
         const auto fileWriteSuccess{
@@ -253,52 +269,97 @@ namespace VField
         };
 
         if (not fileWriteSuccess)
-          return std::unexpected{"File system error during writing of the header! Abandoning!"};
-        else return {};
+          return std::unexpected( 
+            WriteError{ WriteErrorCode::StreamFailure, "File system error during writing of the header! Abandoning!" } );
+        return {};
       }
 
+    //and a template binary data writer
+    template<typename T>
+    struct UintAnalogue {};
+    template<> struct UintAnalogue<float> {using type = std::uint32_t;};
+    template<> struct UintAnalogue<double> {using type = std::uint64_t;};
+
+
+    template<typename T>
+      inline void WriteBinaryData(std::ostream& out, const OVFVersion& version, const VField& field)
+      {
+        auto tVal {TestVal<T>};
+        std::vector<T> buff;
+        const T* outData = field.data<T>();
+        if( (boost::endian::order::native == boost::endian::order::little && version == OVFVersion::OVF1) ||
+            boost::endian::order::native == boost::endian::order::big )
+        {
+          buff = field.dataCopy<T>();
+          outData = buff.data();
+          boost::endian::endian_reverse_inplace( *reinterpret_cast<typename UintAnalogue<T>::type*>(&tVal) );
+        }
+        out.write(reinterpret_cast<const std::ostream::char_type*>(&tVal), 
+            sizeof(T)/sizeof(std::ostream::char_type));
+        for(T& value: buff)
+          boost::endian::endian_reverse_inplace(
+              *reinterpret_cast<typename UintAnalogue<T>::type*>(&value));
+        const char* outBuff = reinterpret_cast<const std::ostream::char_type*>(outData);
+        out.write(outBuff, static_cast<std::streamsize>(field.dataSizeBytes()));
+      }
+
+
     WriteResult writeSegment(std::ostream& out, const VField& field)
-    {
-        if( !out.good())
-            return std::unexpected(WriteError{
-                WriteErrorCode::StreamFailure, "The output stream is not writable"});
-        if( !field.isWeaklyAddressable())
-            return std::unexpected(WriteError{
-                WriteErrorCode::InvalidField,
-                "The vector field is not weakly addressable"});
-        //set modifiers for 'text-mode' values
-        out << std::setprecision(8);
-        
-        auto version = field.header().version();
-        out << "# Begin: Segment\n# Begin: Header\n";
-        auto headerResult = writeHeader(out, version, field.header());
-        std::string report = headerResult ? std::string{} : std::move(headerResult.error());
-        out << "# End: Header\n# Begin: Data binary "<<field.scalarSizeBytes() << "\n";
-        switch(field.scalarSizeBytes())
-        {
-            case(4):
-                WriteBinaryData<float>(out, version, field);
-                break;
-            case(8):
-                WriteBinaryData<double>(out, version, field);
-                break;
-            default:
-                std::format_to(std::back_inserter(report),
-                    "{}writeSegment: invalid internal scalar size; check isWeaklyAddressable()",
-                    report.empty() ? "" : "\n");
-        }
-        out << "# End: Data binary " <<field.scalarSizeBytes() << "\n" << "# End: Segment";
-        out.flush();
-        if(!out.good())
-        {
-            std::format_to(std::back_inserter(report),
-                "{}writeSegment: stream failure while writing the segment",
-                report.empty() ? "" : "\n");
-        }
-        if(!report.empty())
-            return std::unexpected(WriteError{
-                WriteErrorCode::InvalidHeader, std::move(report)});
-        return {};
+    { 
+      //start with defining the static LUT for the header writer
+      static constexpr auto HeaderWriters {
+          []<std::size_t... I>(std::index_sequence<I...>){
+            return std::array{ std::pair{SupportedVersions[I], &writeHeader<SupportedVersions[I]>}... };
+          }(std::make_index_sequence<SupportedVersions.size()>{})
+      };
+
+      if( !out.good())
+        return std::unexpected(WriteError{
+            WriteErrorCode::StreamFailure, "The output stream is not writable"});
+      if( !field.isWeaklyAddressable())
+        return std::unexpected(WriteError{
+            WriteErrorCode::InvalidField,
+            "The vector field is not weakly addressable"});
+      //set modifiers for 'text-mode' values
+      out << std::setprecision(8);
+
+      auto version = field.header().version();
+      const auto writerIt = std::ranges::find_if(HeaderWriters, [version](const auto& pair) { return pair.first == version; } );
+
+      if ( writerIt == HeaderWriters.cend() )
+        return std::unexpected( WriteError{
+            WriteErrorCode::InvalidHeader, "Unknown/unimplemented version of the OVF standard requested" } );
+
+      const auto headerWriter { writerIt->second };
+
+      out << "# Begin: Segment\n# Begin: Header\n";
+      auto headerResult = headerWriter(out, field.header());
+      if (not headerResult)
+        return headerResult;
+
+      out << "# End: Header\n# Begin: Data binary "<<field.scalarSizeBytes() << "\n";
+      switch(field.scalarType())
+      {
+        case VField::ScalarType::Float32:
+          WriteBinaryData<float>(out, version, field);
+          break;
+        case VField::ScalarType::Float64:
+          WriteBinaryData<double>(out, version, field);
+          break;
+        default:
+          return std::unexpected( WriteError{
+              WriteErrorCode::InvalidField,
+              std::format("The array data type is unimplemented, or the array is empty!") });
+      }
+
+      out << "# End: Data binary " <<field.scalarSizeBytes() << "\n" << "# End: Segment";
+      out.flush();
+      if(!out.good())
+        return std::unexpected(WriteError{
+            WriteErrorCode::StreamFailure,
+            "File status bad after finishing the work!"
+            });
+      return {};
     }
 
     WriteResult writeOVF(const std::filesystem::path& path, const VField& field)
@@ -537,8 +598,7 @@ namespace VField
             if(segment != 0) state->output << '\n';
             state->output << "# Begin: Segment\n# Begin: Header\n";
             if(auto result = writeHeader(state->output, version, header); !result)
-                return std::unexpected(WriteError{
-                    WriteErrorCode::InvalidHeader, std::move(result.error()), path, segment});
+                return result.error();
             state->output << "# End: Header\n# Begin: Data binary "
                           << scalarSizeBytes << '\n';
 
