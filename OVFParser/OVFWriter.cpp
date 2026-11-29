@@ -25,6 +25,9 @@ using std::operator""sv;
 
 namespace VField
 {
+    //decimal places for header parameter output
+    const auto _header_precision { 8u };
+    
     inline constexpr std::string_view getName(OVFVersion version, OVFParameter parameter)
     { return paramToken(parameter, version).value(); }
 
@@ -62,7 +65,7 @@ namespace VField
     RecipeEntry(std::string_view) -> RecipeEntry<0>;
 
     template<std::size_t N>
-      using rntry = RecipeEntry<N>;
+      using re = RecipeEntry<N>;
 
     template<std::size_t... N>
       constexpr auto makeRecipe(RecipeEntry<N>... args)
@@ -83,13 +86,13 @@ namespace VField
 
     template<>
     constexpr auto HeaderRecipe<OVFVersion::OVF1> = makeRecipe(
-        rntry{{OVFParameter::Title}},
-        rntry{.params={OVFParameter::Desc}, .required=false},
-        rntry{"Data specifications:"},
-        rntry{{OVFParameter::Vunit, OVFParameter::Munit, OVFParameter::Vmult}},
-        rntry{"Grid specifications:"},
-        rntry{{OVFParameter::Mtype}},
-        rntry{
+        re{{OVFParameter::Title}},
+        re{.params={OVFParameter::Desc}, .required=false},
+        re{"Data specifications:"},
+        re{{OVFParameter::Vunit, OVFParameter::Munit, OVFParameter::Vmult}},
+        re{"Grid specifications:"},
+        re{{OVFParameter::Mtype}},
+        re{
             .params={
                 OVFParameter::Xnodes, OVFParameter::Ynodes, OVFParameter::Znodes,
                 OVFParameter::Xstep,  OVFParameter::Ystep,  OVFParameter::Zstep,
@@ -97,32 +100,32 @@ namespace VField
             },
             .skipped=hasIrregMesh
         },
-        rntry{
+        re{
             .params={OVFParameter::Pcount},
             .skipped=hasRectMesh
         },
-        rntry{"Miscellaneous data:"},
-        rntry{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
+        re{"Miscellaneous data:"},
+        re{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
                               OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }},
-        rntry{.params={ OVFParameter::Bound, OVFParameter::Vmin, OVFParameter::Vmax }, .required=false}
+        re{.params={ OVFParameter::Bound, OVFParameter::Vmin, OVFParameter::Vmax }, .required=false}
     );
     template<>
     constexpr auto HeaderRecipe<OVFVersion::OVF2> = makeRecipe(
-        rntry{{OVFParameter::Title}},
-        rntry{.params={OVFParameter::Desc}, .required=false},
-        rntry{"Data specifications:"},
-        rntry{{OVFParameter::Vlabels, OVFParameter::Vdim, OVFParameter::Vunit, OVFParameter::Munit}},
-        rntry{"Grid specifications:"},
-        rntry{{OVFParameter::Mtype}},
-        rntry{.params={
+        re{{OVFParameter::Title}},
+        re{.params={OVFParameter::Desc}, .required=false},
+        re{"Data specifications:"},
+        re{{OVFParameter::Vlabels, OVFParameter::Vdim, OVFParameter::Vunit, OVFParameter::Munit}},
+        re{"Grid specifications:"},
+        re{{OVFParameter::Mtype}},
+        re{.params={
                 OVFParameter::Xnodes, OVFParameter::Ynodes, OVFParameter::Znodes,
                 OVFParameter::Xstep,  OVFParameter::Ystep,  OVFParameter::Zstep,
                 OVFParameter::Xbase,  OVFParameter::Ybase,  OVFParameter::Zbase
             }, .skipped=hasIrregMesh
         },
-        rntry{.params={OVFParameter::Pcount}, .skipped=hasRectMesh},
-        rntry{"Miscellaneous data:"},
-        rntry{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
+        re{.params={OVFParameter::Pcount}, .skipped=hasRectMesh},
+        re{"Miscellaneous data:"},
+        re{{ OVFParameter::Xmin, OVFParameter::Ymin, OVFParameter::Zmin,
                         OVFParameter::Xmax, OVFParameter::Ymax, OVFParameter::Zmax  }}
     );
     
@@ -256,6 +259,7 @@ namespace VField
               std::format("Folowing parameters are required but are missing from the header: {:n:s}; aborting write!", missingParameters) }
             ); 
 
+        out << std::setprecision( _header_precision );
         //and finally output
         const auto fileWriteSuccess{
           [&]<std::size_t... I>(std::index_sequence<I...>){
@@ -284,6 +288,7 @@ namespace VField
     template<typename T>
       inline void WriteBinaryData(std::ostream& out, const OVFVersion& version, const VField& field)
       {
+        //TODO: port to std::endian
         auto tVal {TestVal<T>};
         std::vector<T> buff;
         const T* outData = field.data<T>();
@@ -303,43 +308,50 @@ namespace VField
         out.write(outBuff, static_cast<std::streamsize>(field.dataSizeBytes()));
       }
 
-
-    WriteResult writeSegment(std::ostream& out, const VField& field)
-    { 
+    auto getHeaderWriter(const VField& field) -> std::expected<std::pair<OVFVersion, decltype(&writeHeader<SupportedVersions[0]>)>, WriteError>
+    {
       //start with defining the static LUT for the header writer
       static constexpr auto HeaderWriters {
           []<std::size_t... I>(std::index_sequence<I...>){
-            return std::array{ std::pair{SupportedVersions[I], &writeHeader<SupportedVersions[I]>}... };
+            return std::array{  &writeHeader<SupportedVersions[I]>... };
           }(std::make_index_sequence<SupportedVersions.size()>{})
       };
 
-      if( !out.good())
-        return std::unexpected(WriteError{
-            WriteErrorCode::StreamFailure, "The output stream is not writable"});
+      if( not field.header().contains<OVFParameter::VersionString>() )
+        return std::unexpected(WriteError{ WriteErrorCode::InvalidHeader,
+            "The header doesn't have version defined! VersionString was not set!" });
+
+      const auto version { field.header().version() };
+      const auto it { std::ranges::find(SupportedVersions, version) };
+      if ( it == SupportedVersions.cend())
+        return std::unexpected(WriteError{WriteErrorCode::UnsupportedVersion,
+            "Unimplemented OVF version output, aborting!" });
+
+      return { {version, HeaderWriters[it - SupportedVersions.cbegin()]} };
+    }
+
+    WriteResult writeSegment(std::ostream& out, const VField& field)
+    {
       if( !field.isWeaklyAddressable())
         return std::unexpected(WriteError{
             WriteErrorCode::InvalidField,
             "The vector field is not weakly addressable"});
-      //set modifiers for 'text-mode' values
-      out << std::setprecision(8);
 
-      auto version = field.header().version();
-      const auto writerIt = std::ranges::find_if(HeaderWriters, [version](const auto& pair) { return pair.first == version; } );
-
-      if ( writerIt == HeaderWriters.cend() )
-        return std::unexpected( WriteError{
-            WriteErrorCode::InvalidHeader, "Unknown/unimplemented version of the OVF standard requested" } );
-
-      const auto headerWriter { writerIt->second };
+      const auto lookupRes { getHeaderWriter(field) };
+      if (not lookupRes)
+        return std::unexpected(lookupRes.error());
+      
+      const auto [version, writer]  = lookupRes.value();
 
       out << "# Begin: Segment\n# Begin: Header\n";
-      auto headerResult = headerWriter(out, field.header());
+      auto headerResult = writer(out, field.header());
       if (not headerResult)
-        return headerResult;
+        return std::unexpected( headerResult.error() );
 
       out << "# End: Header\n# Begin: Data binary "<<field.scalarSizeBytes() << "\n";
       switch(field.scalarType())
       {
+        //TODO: bake in supported type lookup table
         case VField::ScalarType::Float32:
           WriteBinaryData<float>(out, version, field);
           break;
@@ -358,25 +370,23 @@ namespace VField
         return std::unexpected(WriteError{
             WriteErrorCode::StreamFailure,
             "File status bad after finishing the work!"
-            });
+          });
       return {};
     }
 
     WriteResult writeOVF(const std::filesystem::path& path, const VField& field)
     {
-        if(!field.header().contains(OVFParameter::VersionString))
-            return std::unexpected(WriteError{
-                WriteErrorCode::InvalidHeader,
-                "The segment has no OVF version signature", path, 0});
-
         std::ofstream output(path, std::ios_base::out | std::ios_base::binary |
                                    std::ios_base::trunc);
         if(!output.good())
             return std::unexpected(WriteError{
                 WriteErrorCode::StreamFailure, "Unable to open output file", path});
 
-        output << field.header().requireAs<std::string>(OVFParameter::VersionString)
-               << "\n# Segment count: 1\n";
+        const auto versionStringContainer { field.header().lookup<OVFParameter::VersionString>() };
+        if( not versionStringContainer )
+          return std::unexpected( WriteError{
+              WriteErrorCode::InvalidHeader, "No version string was provided in header/no version set! Aborting!", path} );
+        output << std::format("{}\n# Segment count: 1\n", versionStringContainer.value().get() );
         auto result = writeSegment(output, field);
         if(!result)
         {
@@ -585,6 +595,7 @@ namespace VField
         for(std::size_t segment = 0; segment < headers.size(); ++segment)
         {
             const auto& header = headers[segment];
+            const auto versionLookupResult { getHeaderWriter(segment) };
             if(header.version() != version)
                 return std::unexpected(WriteError{
                     WriteErrorCode::IncompatibleVersions,
