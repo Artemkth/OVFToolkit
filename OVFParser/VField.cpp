@@ -21,7 +21,7 @@ namespace VField{
     template<typename T, typename U>
     inline bool cmpFloatArr(const T* arr1, const U* arr2, std::size_t size)
     {
-        static_assert( std::is_floating_point<T>::value && std::is_floating_point<U>::value,
+        static_assert( SupportedFloat<T> && SupportedFloat<U>,
                 "Comparing floats is only allowed for floating point arithmetic types!" );
         //if types are the same just compare by value
         if constexpr( std::is_same<T, U>::value )
@@ -40,11 +40,15 @@ namespace VField{
     {
         //data size
         std::size_t storSize {0};
+        using InternalStorage_t = decltype(
+          []<std::size_t... I>(std::index_sequence<I...>) {
+          return std::variant<
+             std::monostate,
+             OwnedData<ScalarType_t<SupportedFloatTypes[I]>>... >{};
+          }(std::make_index_sequence<SupportedFloatTypes.size()>{})
+        );
         //data storage
-        std::variant<
-          std::monostate,
-          OwnedData<float>,
-          OwnedData<double> > array{};
+        InternalStorage_t array {};
         //purgin the data
         inline void clear()
         {
@@ -88,7 +92,7 @@ namespace VField{
         template<typename T>
         explicit StorageArray(OwnedData<T> data, const std::size_t& length): StorageArray()
         {
-            static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>,
+            static_assert( SupportedFloat<T>,
                           "StorageArray only stores float or double arrays");
             if (data == nullptr)
                 return;
@@ -145,10 +149,9 @@ namespace VField{
                 using TokenType = std::remove_cvref_t<decltype(token)>;
                 if constexpr(!std::is_same_v<TokenType, std::monostate>) 
                 {
-                  if constexpr(std::is_same_v<typename TokenType::element_type, float>)
-                    this->array.emplace<OwnedData<double>>( this->makeCopy<double>() );
-                  else if constexpr(std::is_same_v<typename TokenType::element_type, double>)
-                    this->array.emplace<OwnedData<float>>( this->makeCopy<float>() );
+                  using T = typename TokenType::element_type;
+                  if constexpr(SupportedFloat<T>)
+                    this->array.emplace<OwnedData<T>>( this->makeCopy<T>() );
                   else
                     std::unreachable();
                 }
@@ -191,11 +194,9 @@ namespace VField{
 
     
     //outside conversion
-    template<FieldScalar T>
+    template<SupportedFloat T>
       void VField::convert()
       {
-        static_assert( std::is_same_v<T, float> || std::is_same_v<T, double> ,
-            "instantiation is only supported for float or double!");
         if(storage_->isEmpty() || std::holds_alternative<OwnedData<T>>(storage_->array))
           return;
         storage_->convert();
@@ -222,30 +223,20 @@ namespace VField{
       return count * scalarSize;
     }
     [[nodiscard]]
-      VField::ScalarType VField::scalarType() const noexcept
+      ScalarType VField::scalarType() const noexcept
       {
-        return std::visit(
-            [](const auto& token) -> VField::ScalarType
-            {
-              using  TokenType = std::remove_cvref_t<decltype(token)>;
-              if constexpr ( std::is_same_v<TokenType, std::monostate> )
-                return VField::ScalarType::None;
-              else if constexpr ( std::is_same_v<TokenType, OwnedData<float>> )
-                return VField::ScalarType::Float32;
-              else
-                return VField::ScalarType::Float64;
-            },
-            storage_->array );
+        const auto index = storage_->array.index();
+
+        if (index == 0 or index == std::variant_npos)
+          return ScalarType::None;
+
+        return SupportedFloatTypes[index - 1];
       }
 
-    template<FieldScalar T>
+    template<SupportedFloat T>
       [[nodiscard]]
       bool VField::stores() const noexcept
-      {
-        static_assert( std::is_same_v<T, float> || std::is_same_v<T, double> ,
-            "instantiation is only supported for float or double!");
-        return std::holds_alternative<OwnedData<T>>(storage_->array);
-      }
+      { return std::holds_alternative<OwnedData<T>>(storage_->array); }
 
     std::size_t VField::scalarCount() const noexcept
     { 
@@ -266,16 +257,14 @@ namespace VField{
     void VField::clearData() noexcept
     { storage_->clear(); }
 
-    template<FieldScalar T>
+    template<SupportedFloat T>
       OwnedData<T> VField::releaseData()
       { return storage_->release<T>(); }
     
     //data access methods
-    template<FieldScalar T>
+    template<SupportedFloat T>
       std::vector<T> VField::dataCopy() const
       {
-        static_assert( std::is_same_v<T, float> || std::is_same_v<T, double> ,
-            "instantiation is only supported for float or double!");
         if(storage_->isEmpty())
           return {};
 
@@ -284,25 +273,46 @@ namespace VField{
       }
     
     //and then getting the internal fields
-    template<FieldScalar T>
+    template<SupportedFloat T>
       T* VField::data()
       {
-        static_assert( std::is_same_v<T, float> || std::is_same_v<T, double> ,
-            "instantiation is only supported for float or double!");
         if (storage_->isEmpty())
           return nullptr;
         return std::get<OwnedData<T>>(storage_->array).get();
       }
 
-    template<FieldScalar T>
+    template<SupportedFloat T>
       const T* VField::data() const
       { 
-        static_assert( std::is_same_v<T, float> || std::is_same_v<T, double> ,
-            "instantiation is only supported for float or double!");
         if (storage_->isEmpty())
           return nullptr;
         return std::get<OwnedData<T>>(storage_->array).get();
       }
+
+    SpanVariant_t VField::rawVariantView() noexcept
+    {
+      return std::visit(
+          [this](auto& token)->SpanVariant_t {
+            using TokenType = std::remove_cvref_t<decltype(token)>;
+            if constexpr(std::is_same_v<TokenType, std::monostate>)
+              return std::monostate{};
+            else
+              return std::span<typename TokenType::element_type>{token.get(), this->scalarCount()};
+          }, storage_->array);
+    }
+
+    ConstSpanVariant_t VField::rawVariantView() const noexcept
+    {
+      return std::visit(
+          [this](const auto& token) -> ConstSpanVariant_t {
+            using TokenType = std::remove_cvref_t<decltype(token)>;
+
+            if constexpr (std::same_as<TokenType, std::monostate>)
+              return std::monostate{};
+            else
+              return std::span<const typename TokenType::element_type>{ token.get(), this->scalarCount() };
+          }, storage_->array);
+    }
     
     //setters
     void VField::adoptFloatData(OwnedData<float> owner, std::size_t size)
@@ -311,7 +321,7 @@ namespace VField{
     void VField::adoptDoubleData(OwnedData<double> owner, std::size_t size)
     { storage_ = std::make_unique<StorageArray>(std::move(owner), size); }
 
-    template <FieldScalar T>
+    template <SupportedFloat T>
     void VField::setData(const T* arr, std::size_t size)
     {
         auto buffer = std::make_unique<T[]>(size);

@@ -13,6 +13,7 @@
 #include<vector>
 
 #include<span>
+#include<variant>
 #include <stdexcept>
 
 #if OVFTOOLKIT_HAS_STD_MDSPAN
@@ -98,9 +99,54 @@ namespace VField{
     template<typename T>
     using OwnedData = std::unique_ptr<T[], DataDeleter<T>>;
 
+    /** @brief Runtime scalar representation of the flat array. */
+    enum class ScalarType {
+      None,    ///< No data is stored.
+      Float32, ///< Data is stored as `float`.
+      Float64  ///< Data is stored as `double`.
+    };
+
+    template<ScalarType>
+      struct ScalarTypeTraits;
+    template<>
+      struct ScalarTypeTraits<ScalarType::Float32>{
+        using type = float;
+      };
+    template<>
+      struct ScalarTypeTraits<ScalarType::Float64>{
+        using type = double;
+      };
+    template<ScalarType S>
+      using ScalarType_t = typename ScalarTypeTraits<S>::type;
+
+    /**
+     *  @brief Constexpr supported float scalar types for export
+     */
+    constexpr auto SupportedFloatTypes{
+      std::array{ ScalarType::Float32, ScalarType::Float64 }
+    };
+
+    using SpanVariant_t = decltype(
+    []<std::size_t... I>(std::index_sequence<I...>) {
+        return std::variant<
+          std::monostate,
+          std::span<ScalarType_t<SupportedFloatTypes[I]>>... >{};
+      }(std::make_index_sequence<SupportedFloatTypes.size()>{})
+    );
+    using ConstSpanVariant_t = decltype(
+    []<std::size_t... I>(std::index_sequence<I...>) {
+        return std::variant<
+          std::monostate,
+          std::span<const ScalarType_t<SupportedFloatTypes[I]>>... >{};
+      }(std::make_index_sequence<SupportedFloatTypes.size()>{})
+    );
+
     /** @brief Scalar types supported by VField storage and views. */
     template<typename T>
-    concept FieldScalar = std::same_as<T, float> || std::same_as<T, double>;
+      concept SupportedFloat =
+      []<std::size_t... I>(std::index_sequence<I...>){
+        return (std::same_as<T, ScalarType_t<SupportedFloatTypes[I]>> or ...);
+      }(std::make_index_sequence<SupportedFloatTypes.size()>{});
 
     /**
      * @brief Vector-field data and its associated OVF metadata.
@@ -151,7 +197,7 @@ namespace VField{
              * @param size Number of scalar values at @p ref.
              * @param ref Source array; a null pointer leaves the field empty.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
             explicit VField(const OVFHeader& head, std::size_t size, const T* ref) : VField()
             { header_ = head; if(ref!=nullptr) setData(ref, size); }
             /** @brief Destroy the field and its owned data. */
@@ -208,7 +254,7 @@ namespace VField{
              * @tparam T `float` or `double`.
              * @param size Number of scalar values to allocate.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
             void initData(std::size_t size)
             { adoptData(std::make_unique<T[]>(size), size); }
             
@@ -223,7 +269,7 @@ namespace VField{
              * an empty field. The original deleter is used when the data is
              * cleared, destroyed, or released and subsequently destroyed.
              */
-            template<FieldScalar T, typename Deleter>
+            template<SupportedFloat T, typename Deleter>
             void adoptData(std::unique_ptr<T[], Deleter> owner, std::size_t size)
             {
                 auto erasedDeleter = [&]() -> DataDeleter<T>
@@ -248,7 +294,7 @@ namespace VField{
              * @pre @p values addresses at least @p size elements, unless size is zero.
              * @throws std::bad_alloc if allocation fails.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
             void setData(const T* values, std::size_t size);
             /**
              * @brief Copy data from a contiguous, sized range.
@@ -330,7 +376,7 @@ namespace VField{
              * @return Data pointer, or `nullptr` for an empty field.
              * @throws std::bad_variant_access if non-empty data has another type.
              */
-            template <FieldScalar T>
+            template <SupportedFloat T>
             T* data();
             /**
              * @brief Access the immutable flat array without copying.
@@ -338,7 +384,7 @@ namespace VField{
              * @return Data pointer, or `nullptr` for an empty field.
              * @throws std::bad_variant_access if non-empty data has another type.
              */
-            template <FieldScalar T>
+            template <SupportedFloat T>
             const T* data() const;
             /**
              * @brief Transfer ownership of the flat array to the caller.
@@ -349,7 +395,7 @@ namespace VField{
              *
              * On success this field becomes empty; Header is unchanged.
              */
-            template <FieldScalar T>
+            template <SupportedFloat T>
             [[nodiscard]] OwnedData<T> releaseData();
             /**
              * @brief Copy the flat array, converting scalar type if necessary.
@@ -357,7 +403,7 @@ namespace VField{
              * @return Independent vector; empty when this field has no data.
              * @throws std::bad_alloc if allocation fails.
              */
-            template <FieldScalar T>
+            template <SupportedFloat T>
             [[nodiscard]] std::vector<T> dataCopy() const;
             /**
              * @brief Convert the stored array in place.
@@ -367,7 +413,7 @@ namespace VField{
              * Existing views and pointers are invalidated when conversion occurs.
              * @throws std::bad_alloc if allocation fails.
              */
-            template <FieldScalar T>
+            template <SupportedFloat T>
             void convert();
             /**
              * @return Number of logical field points, or zero when the array
@@ -379,12 +425,7 @@ namespace VField{
              * coordinates for irregular meshes, or zero if indeterminate.
              */
             std::size_t pointDimension() const noexcept;
-            /** @brief Runtime scalar representation of the flat array. */
-            enum class ScalarType {
-              None,    ///< No data is stored.
-              Float32, ///< Data is stored as `float`.
-              Float64  ///< Data is stored as `double`.
-            };
+
             /** @return Runtime scalar type of the stored array. */
             [[nodiscard]]
               ScalarType scalarType() const noexcept;
@@ -392,7 +433,7 @@ namespace VField{
              * @tparam T `float` or `double`.
              * @return `true` exactly when the field stores T.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               [[nodiscard]]
               bool stores() const noexcept;
             /**
@@ -447,7 +488,7 @@ namespace VField{
              * @return Empty span for an empty field.
              * @throws std::logic_error if non-empty data has another type.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               std::span<T> rawView()
               {
                 if( isDataPresent() && !stores<T>() )
@@ -456,12 +497,17 @@ namespace VField{
                 return std::span<T>{data<T>(), scalarCount()};
               }
             /**
+             * @brief Receive a variant with the correct data packaged in a span view
+             */
+            SpanVariant_t rawVariantView() noexcept;
+            ConstSpanVariant_t rawVariantView() const noexcept;
+            /**
              * @brief Return an immutable one-dimensional view of the flat array.
              * @tparam T Requested stored type (`float` or `double`).
              * @return Empty span for an empty field.
              * @throws std::logic_error if non-empty data has another type.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               std::span<const T> rawView() const
               {
                 if( isDataPresent() && !stores<T>() )
@@ -476,7 +522,7 @@ namespace VField{
              * @note This operation is unavailable on const fields because it may
              * replace the stored array.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               std::span<T> rawViewAs()
               {
                 convert<T>();
@@ -486,7 +532,7 @@ namespace VField{
              * @brief Const conversion-on-access is disabled because it mutates data.
              * @tparam T Requested type (`float` or `double`).
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               std::span<const T> rawViewAs() const = delete;
 
             /**
@@ -502,7 +548,7 @@ namespace VField{
              * @throws std::logic_error if the type differs or point dimensions
              * cannot be derived from Header.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               vecspan<T> pointView()
               {
                 if( isDataPresent() && !stores<T>() )
@@ -520,7 +566,7 @@ namespace VField{
              * @throws std::logic_error if the type differs or point dimensions
              * cannot be derived from Header.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               vecspan<const T> pointView() const
               {
                 if( isDataPresent() && !stores<T>() )
@@ -537,7 +583,7 @@ namespace VField{
              * @return Rank-two view of the converted storage.
              * @note Unavailable on const fields because conversion may mutate data.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               vecspan<T> pointViewAs()
               {
                 convert<T>();
@@ -547,7 +593,7 @@ namespace VField{
              * @brief Const conversion-on-access is disabled because it mutates data.
              * @tparam T Requested type (`float` or `double`).
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               vecspan<const T> pointViewAs() const = delete;
             /**
              * @brief Rank-four rectangular-grid view type.
@@ -564,7 +610,7 @@ namespace VField{
              * @throws std::logic_error if the type differs or
              * isGridAddressable() is false.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               gridspan<T> gridView()
               {
                 if( isDataPresent() && !stores<T>() )
@@ -585,7 +631,7 @@ namespace VField{
              * @throws std::logic_error if the type differs or
              * isGridAddressable() is false.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               gridspan<const T> gridView() const
               {
                 if( isDataPresent() && !stores<T>() )
@@ -605,7 +651,7 @@ namespace VField{
              * @return Rank-four view of the converted storage.
              * @note Unavailable on const fields because conversion may mutate data.
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               gridspan<T> gridViewAs()
               {
                 convert<T>();
@@ -615,7 +661,7 @@ namespace VField{
              * @brief Const conversion-on-access is disabled because it mutates data.
              * @tparam T Requested type (`float` or `double`).
              */
-            template<FieldScalar T>
+            template<SupportedFloat T>
               gridspan<const T> gridViewAs() const = delete;
     };
 
