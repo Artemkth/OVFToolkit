@@ -115,7 +115,7 @@ it after a successful transform.
 
 ## Building
 
-Enable the tools and provide Boost.Program_options plus at least one FFT
+Enable the tools and provide CLI11 plus at least one FFT
 backend: single-precision FFTW (`fftw3f`, optionally `fftw3f_threads`) or the
 CUDA Toolkit with cuFFT. GNU/Clang builds also use oneTBB for parallel standard
 library execution.

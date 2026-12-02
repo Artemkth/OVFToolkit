@@ -5,7 +5,7 @@ find_package(HDF5 COMPONENTS C QUIET)
 find_package(double-conversion CONFIG QUIET)
 find_package(VTK COMPONENTS CommonCore CommonDataModel IOXML QUIET)
 
-if(NOT HDF5_FOUND OR NOT VTK_FOUND OR NOT Boost_PROGRAM_OPTIONS_FOUND)
+if(NOT HDF5_FOUND OR NOT VTK_FOUND OR NOT CLI11_FOUND)
     set(_ovf_convert_reason "")
     if(NOT HDF5_FOUND)
         string(APPEND _ovf_convert_reason " HDF5")
@@ -13,8 +13,8 @@ if(NOT HDF5_FOUND OR NOT VTK_FOUND OR NOT Boost_PROGRAM_OPTIONS_FOUND)
     if(NOT VTK_FOUND)
         string(APPEND _ovf_convert_reason " VTK")
     endif()
-    if(NOT Boost_PROGRAM_OPTIONS_FOUND)
-        string(APPEND _ovf_convert_reason " Boost.Program_options")
+    if(NOT CLI11_FOUND)
+        string(APPEND _ovf_convert_reason " CLI11")
     endif()
     message(STATUS "ovf-convert disabled; missing:${_ovf_convert_reason}")
     return()
@@ -26,7 +26,7 @@ message(STATUS
 add_executable(ovf-convert main.cpp)
 target_link_libraries(ovf-convert PRIVATE
     ovfparser
-    Boost::program_options
+    CLI11::CLI11
     ${HDF5_LIBRARIES}
     VTK::CommonCore
     VTK::CommonDataModel

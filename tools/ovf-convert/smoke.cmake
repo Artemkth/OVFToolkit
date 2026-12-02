@@ -55,3 +55,21 @@ foreach(extension IN ITEMS vtu h5)
         message(FATAL_ERROR "VTK companion JSON does not name its data file")
     endif()
 endforeach()
+
+# Named arguments must remain interchangeable with positional paths.
+execute_process(
+    COMMAND "${CONVERTER}" --force --input "${input}"
+        --output "${TEST_DIRECTORY}/named.h5"
+    RESULT_VARIABLE named_result
+    OUTPUT_VARIABLE named_output
+    ERROR_VARIABLE named_error)
+if(NOT named_result EQUAL 0 OR NOT EXISTS "${TEST_DIRECTORY}/named.h5")
+    message(FATAL_ERROR "Named options failed: ${named_output}${named_error}")
+endif()
+
+foreach(flag IN ITEMS --help --version)
+    execute_process(COMMAND "${CONVERTER}" "${flag}" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "ovf-convert ${flag} failed")
+    endif()
+endforeach()

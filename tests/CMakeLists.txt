@@ -25,6 +25,10 @@ target_include_directories(frequency-test PRIVATE "${CMAKE_SOURCE_DIR}/tools/bat
 add_test(FrequencyArithmeticTest frequency-test)
 
 if(TARGET ovf-batchfft)
+    add_test(NAME BatchFFTVersion COMMAND ovf-batchfft --version)
+    add_test(NAME BatchFFTHelp COMMAND ovf-batchfft --help)
+    add_test(NAME BatchFFTInvalidMemory COMMAND ovf-batchfft --max-ram invalid dummy.ovf)
+    set_tests_properties(BatchFFTInvalidMemory PROPERTIES WILL_FAIL TRUE)
     add_test(NAME NoInputShutdown COMMAND ovf-batchfft)
     set_tests_properties(NoInputShutdown PROPERTIES
         WILL_FAIL TRUE

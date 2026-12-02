@@ -1,6 +1,6 @@
 {
   "dependencies": [
-    "boost-program-options",
+    "cli11",
     "tbb"
   ],
   "default-features": [

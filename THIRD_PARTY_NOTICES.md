@@ -8,7 +8,7 @@ vcpkg-produced artifact.
 
 | Dependency | Used by | License / terms | Upstream |
 | --- | --- | --- | --- |
-| Boost | core headers and command-line tools | Boost Software License 1.0 | <https://www.boost.org/users/license.html> |
+| CLI11 | command-line tools | BSD 3-Clause | <https://github.com/CLIUtils/CLI11> |
 | nanobind | Python extension | BSD 3-Clause | <https://github.com/wjakob/nanobind> |
 | Kokkos mdspan | fallback when `std::mdspan` is unavailable | Apache-2.0 WITH LLVM-exception | <https://github.com/kokkos/mdspan> |
 | FFTW | CPU `ovf-batchfft` backend | GPL-2.0-or-later, or a commercial license | <https://www.fftw.org/> |
@@ -25,3 +25,5 @@ vcpkg-produced artifact.
 The nanobind and mdspan license texts used by source distributions and wheels
 are included under [`LICENSES/`](LICENSES/). Their inclusion records those
 dependencies' terms; it does not change OVFToolkit's MIT license.
+The CLI11 text there is for version 2.7.2; distributions must include the
+copyright notice and license for the version actually used to build them.

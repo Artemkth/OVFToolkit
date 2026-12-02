@@ -23,7 +23,7 @@
 #include<execution>
 
 //parsing program options
-#include<boost/program_options.hpp>
+#include<CLI/CLI.hpp>
 
 //file i/o handling
 #include<OVFParser.h>
@@ -762,83 +762,50 @@ struct BatchOptions
     bool disableReinterpolation{};
     bool forceBufferedExport{};
 };
-
 std::expected<BatchOptions, int> parseCommandLine(int argc, char** argv)
 {
     BatchOptions options;
+    options.outputFile = "spectrum.ovf";
+    options.timeRegex = "Total simulation time:\\s+(.+?)\\s+s";
+    std::string maxRam;
+#ifdef OVFTOOLKIT_HAS_CUFFT
+    std::string maxVRam;
+#endif
+    CLI::App app{"OVFToolkit time-domain FFT batch processing utility"};
+    app.set_help_flag("-h,--help", "Produce this help message.");
+    app.set_version_flag("-v,--version", OVFTOOLKIT_VERSION_STRING);
+    app.add_option("input-files,--input-files", options.inputFiles,
+                   "Time sequence of vector fields in .ovf files.")->required();
+    app.add_option("-o,--output", options.outputFile, "Spectrum output file name.")
+        ->default_str("spectrum.ovf");
+#ifdef OVFTOOLKIT_HAS_MULTIPLE_FFT_ENGINES
+    app.add_option("--engine", options.engineName, "FFT engine: gpu or fftw.")
+        ->default_str("gpu");
+#endif
+#ifdef OVFTOOLKIT_HAS_CUFFT
+    app.add_option("--gpu", options.gpu, "GPU id for CUDA FFT.")->default_str("-1");
+    auto* maxVRamOption = app.add_option("--max-vram", maxVRam, "Maximum GPU memory for transform.");
+#endif
+    auto* maxRamOption = app.add_option("--max-ram", maxRam, "Maximum host memory for buffers.");
+    app.add_option("--time-regex", options.timeRegex, "Regex pattern to extract time from .ovf files.")
+        ->default_str(options.timeRegex);
+    app.add_flag("--no-norm", options.disableNormalization, "Don't normalize the Fourier transform.");
+    app.add_flag("--no-reinterp", options.disableReinterpolation, "Don't reinterpolate the data.");
+    app.add_flag("--buffered-export", options.forceBufferedExport,
+                 "Use the temporary-file and sequential spectrum export path.");
     try
     {
-        boost::program_options::options_description description(
-            "Usage: ovf-batch [options] files...\nOptions",
-            cInfo.GetConsoleWidth());
-        description.add_options()
-            ("help,h", boost::program_options::bool_switch(),
-             "Produce this help message.")
-            ("version,v", boost::program_options::bool_switch(),
-             "Get this software's version information.")
-            ("input-files",
-             boost::program_options::value<std::vector<fname_type>>(
-                 &options.inputFiles)->multitoken()->required(),
-             "Time sequence of vector fields in .ovf files.")
-            ("output,o", boost::program_options::value<std::string>(
-                 &options.outputFile)->default_value("spectrum.ovf"),
-             "Spectrum output file name.")
-#ifdef OVFTOOLKIT_HAS_MULTIPLE_FFT_ENGINES
-            ("engine", boost::program_options::value<std::string>(
-                 &options.engineName)->default_value("gpu"),
-             "FFT engine: gpu (default) or fftw.")
-#endif
+        app.parse(argc, argv);
+        if(maxRamOption->count()) options.maxRam = parseMemSize(maxRam);
 #ifdef OVFTOOLKIT_HAS_CUFFT
-            ("gpu", boost::program_options::value<int>(&options.gpu)
-                 ->default_value(-1),
-             "GPU id for CUDA fft.")
+        if(maxVRamOption->count()) options.maxVRam = parseMemSize(maxVRam);
 #endif
-            ("max-ram", boost::program_options::value<std::string>()->notifier(
-                 [&options](const std::string& value)
-                 { options.maxRam = parseMemSize(value); }),
-             "Maximum ammount of RAM allocated on host machine for buffers.")
-#ifdef OVFTOOLKIT_HAS_CUFFT
-            ("max-vram", boost::program_options::value<std::string>()->notifier(
-                 [&options](const std::string& value)
-                 { options.maxVRam = parseMemSize(value); }),
-             "Maximum ammount of RAM allocated on GPU for transform.")
-#endif
-            ("time-regex", boost::program_options::value<std::string>(
-                 &options.timeRegex)->default_value(
-                     "Total simulation time:\\s+(.+?)\\s+s"),
-             "Regex pattern to extract time from .ovf files.")
-            ("no-norm", boost::program_options::bool_switch(
-                 &options.disableNormalization),
-             "Don't normalize the fourier transform result.")
-            ("no-reinterp", boost::program_options::bool_switch(
-                 &options.disableReinterpolation),
-             "Don't reinterpolate the data to remove jitter.")
-            ("buffered-export", boost::program_options::bool_switch(
-                 &options.forceBufferedExport),
-             "Use the legacy temporary-file and sequential spectrum export path.");
-
-        boost::program_options::positional_options_description positional;
-        positional.add("input-files", -1);
-        boost::program_options::variables_map variables;
-        auto parser = boost::program_options::command_line_parser(argc, argv)
-            .options(description).positional(positional);
-        boost::program_options::store(parser.run(), variables);
-
-        if(variables["help"].as<bool>())
-        {
-            printGreeting();
-            std::cout << description;
-            return std::unexpected(0);
-        }
-        if(variables["version"].as<bool>())
-        {
-            printGreeting();
-            return std::unexpected(0);
-        }
-
-        boost::program_options::notify(variables);
         printGreeting();
         return options;
+    }
+    catch(const CLI::ParseError& error)
+    {
+        return std::unexpected(app.exit(error));
     }
     catch(const std::exception& error)
     {

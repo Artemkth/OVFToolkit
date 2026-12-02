@@ -129,14 +129,14 @@ For a complete CPU build containing both tools:
 # Debian, Ubuntu, and derivatives
 sudo apt update
 sudo apt install build-essential cmake ninja-build \
-  libboost-program-options-dev libfftw3-dev libhdf5-dev libtbb-dev libvtk9-dev
+  libcli11-dev libfftw3-dev libhdf5-dev libtbb-dev libvtk9-dev
 
 # Arch Linux and derivatives
-sudo pacman -S --needed base-devel cmake ninja boost boost-libs fftw hdf5 \
+sudo pacman -S --needed base-devel cmake ninja cli11 fftw hdf5 \
   onetbb vtk netcdf
 
 # Fedora
-sudo dnf install gcc-c++ cmake ninja-build boost-devel fftw-devel hdf5-devel \
+sudo dnf install gcc-c++ cmake ninja-build CLI11-devel fftw-devel hdf5-devel \
   tbb-devel vtk-devel netcdf-devel
 ```
 

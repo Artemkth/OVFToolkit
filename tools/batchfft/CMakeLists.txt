@@ -26,7 +26,7 @@ endif()
 target_link_libraries(ovf-batchfft PRIVATE
     ovfparser
     Threads::Threads
-    Boost::program_options
+    CLI11::CLI11
     $<$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:AppleClang>>:tbb>)
 
 if(OVFTOOLKIT_CUFFT_FOUND)

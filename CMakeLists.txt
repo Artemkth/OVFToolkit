@@ -106,23 +106,20 @@ endif()
 
 # also need some parallelization libs
 find_package(Threads REQUIRED)
-# Only the command-line tools use Boost.Program_options.
-cmake_policy(PUSH)
-cmake_policy(SET CMP0167 OLD)
+# Only the command-line tools use CLI11.
 set(OVFTOOLKIT_BUILD_TOOLS_ENABLED OFF)
 if(NOT OVFTOOLKIT_BUILD_TOOLS STREQUAL "OFF")
-    find_package(Boost 1.58.0 COMPONENTS program_options QUIET)
-    if(Boost_PROGRAM_OPTIONS_FOUND)
+    find_package(CLI11 CONFIG QUIET)
+    if(CLI11_FOUND)
         set(OVFTOOLKIT_BUILD_TOOLS_ENABLED ON)
     elseif(OVFTOOLKIT_BUILD_TOOLS STREQUAL "ON")
         message(FATAL_ERROR
-            "OVFTOOLKIT_BUILD_TOOLS=ON requires Boost.Program_options")
+            "OVFTOOLKIT_BUILD_TOOLS=ON requires CLI11")
     else()
         message(STATUS
-            "Command-line tools disabled: Boost.Program_options was not found")
+            "Command-line tools disabled: CLI11 was not found")
     endif()
 endif()
-cmake_policy(POP)
 if(OVFTOOLKIT_BUILD_MUMAX_RUNNER STREQUAL "ON" AND
    NOT OVFTOOLKIT_BUILD_TOOLS_ENABLED)
     message(FATAL_ERROR
@@ -247,7 +244,7 @@ if(OVFTOOLKIT_USE_CUFFT STREQUAL "ON" AND NOT OVFTOOLKIT_CUFFT_FOUND)
     endif()
 endif()
 set(BUILD_FFUTIL OFF)
-if((FFTW_FLOAT_LIB_FOUND OR OVFTOOLKIT_CUFFT_FOUND) AND Boost_PROGRAM_OPTIONS_FOUND)
+if((FFTW_FLOAT_LIB_FOUND OR OVFTOOLKIT_CUFFT_FOUND) AND OVFTOOLKIT_BUILD_TOOLS_ENABLED)
     set(BUILD_FFUTIL ON)
 endif()
 IF(BUILD_FFUTIL)

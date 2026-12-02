@@ -1,7 +1,7 @@
 #include <OVFDictionary.h>
 #include <OVFParser.h>
 
-#include <boost/program_options.hpp>
+#include <CLI/CLI.hpp>
 
 #include <hdf5.h>
 
@@ -42,7 +42,6 @@
 namespace {
 
 namespace fs = std::filesystem;
-namespace po = boost::program_options;
 
 constexpr std::string_view version = "0.2.1";
 
@@ -482,33 +481,20 @@ try
     fs::path inputPath;
     fs::path outputPath;
     bool force{};
-    po::options_description options{"Options"};
-    options.add_options()
-        ("help,h", "Show this help message")
-        ("version,v", "Show version information")
-        ("force,f", po::bool_switch(&force), "Replace existing output files")
-        ("input", po::value<fs::path>(&inputPath)->required(), "Input .ovf file")
-        ("output", po::value<fs::path>(&outputPath)->required(),
-         "Output .vts, .vtu, or .h5 file");
-    po::positional_options_description positional;
-    positional.add("input", 1).add("output", 1);
-
-    po::variables_map variables;
-    po::store(po::command_line_parser(argc, argv).options(options)
-                  .positional(positional).run(), variables);
-    if(variables.count("help") != 0)
+    CLI::App options{"Convert an OVF file to VTK or HDF5."};
+    options.set_help_flag("-h,--help", "Show this help message");
+    options.set_version_flag("-v,--version", std::format("ovf-convert {}", version));
+    options.add_flag("-f,--force", force, "Replace existing output files");
+    options.add_option("input,--input", inputPath, "Input .ovf file")->required();
+    options.add_option("output,--output", outputPath, "Output .vts, .vtu, or .h5 file")->required();
+    try
     {
-        std::cout << "Usage: ovf-convert [options] input.ovf output.{vts|vtu|h5}\n\n"
-                  << options << '\n';
-        return 0;
+        options.parse(argc, argv);
     }
-    if(variables.count("version") != 0)
+    catch(const CLI::ParseError& error)
     {
-        std::cout << "ovf-convert " << version << '\n';
-        return 0;
+        return options.exit(error);
     }
-    po::notify(variables);
-
     const std::string extension = lowercaseExtension(outputPath);
     if(extension != ".vts" && extension != ".vtu" && extension != ".h5")
         throw std::runtime_error("output extension must be .vts, .vtu, or .h5");
@@ -522,11 +508,6 @@ try
     else
         writeVtk(outputPath, input, force, extension);
     return 0;
-}
-catch(const po::error& error)
-{
-    std::cerr << "ovf-convert: " << error.what() << '\n';
-    return 2;
 }
 catch(const std::exception& error)
 {
