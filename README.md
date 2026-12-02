@@ -49,6 +49,21 @@ Pass `theme="dark"` for a dark plot background; the default is `"light"`.
 Plot axes automatically use a shared nm, µm, mm, or m scale based on the slice
 extent and the header's mesh unit. Unrecognized mesh units are displayed as-is.
 
+[![Magnetisation cross-section with coloured streamlines](docs/images/magnetisation-streamlines.png)](https://artemkth.github.io/OVFToolkit/interactive/magnetisation.html)
+
+*A cross-section of `testing/test.ovf`, shown with the centred Mumax coordinate
+convention. Click the image to explore the interactive Plotly version. Recreate
+it in a notebook with:*
+
+```python
+with ovf.reader("testing/test.ovf") as source:
+    field = source.read(0)
+
+ovf.plot_magnetisation_slice(
+    field, axis="z", style="streamlines", theme="dark"
+).show()
+```
+
 Rectangular fields become VTK image cells, while irregular fields become
 points. Three-component values are registered as vectors and include a derived
 `magnitude` scalar. `convention="header"` preserves OVF coordinates. The
@@ -139,8 +154,6 @@ Working programs live in [`examples/`](examples/). In particular,
 [`create_ovf.py`](examples/create_ovf.py) creates a normalized in-plane vortex
 and [`plot_ovf.py`](examples/plot_ovf.py) renders an OVF layer with NumPy and
 Matplotlib. More examples will be linked here as they are added.
-
-![OVF layer rendered with NumPy and Matplotlib](docs/images/ovftoolkit-python-example.png)
 
 For local notebook work:
 
