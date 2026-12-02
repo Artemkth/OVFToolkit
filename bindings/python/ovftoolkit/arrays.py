@@ -6,6 +6,27 @@ import numpy as np
 from numpy.typing import NDArray
 
 
+def ovfcoords(field, convention: str = "header") -> tuple[NDArray, NDArray]:
+    """Return coordinates and values as (points, 3) and (points, components).
+
+    The header convention uses OVF cell-center coordinates. Mumax centers the
+    cuboid at zero, using its Index2Coord convention without simulation shifts.
+    Values are a view of the field data.
+    """
+    data = field.data
+    if data is None or data.ndim != 4:
+        raise ValueError("ovfcoords requires rectangular field data")
+    if not isinstance(convention, str):
+        raise TypeError("convention must be a string")
+    mode = convention.casefold()
+    if mode not in ("header", "mumax"):
+        raise ValueError("convention must be 'header' or 'Mumax'")
+    grids = field.meshgrid()
+    if mode == "mumax":
+        grids = tuple(grid - (grid.min() + grid.max()) / 2 for grid in grids)
+    return np.stack(grids, axis=-1).reshape(-1, 3), data.reshape(-1, data.shape[-1])
+
+
 def complex_view(data: NDArray) -> NDArray:
     """View adjacent real/imaginary values as complex numbers without copying."""
     if not isinstance(data, np.ndarray):

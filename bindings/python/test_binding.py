@@ -115,6 +115,22 @@ standalone[ovf.OVFParameter.xnodes] = 7
 assert standalone[ovf.OVFParameter.xnodes] == 7
 
 metadata = ovf.SegmentHeader()
+mapped = ovf.SegmentHeader({"Title": "mapping", ovf.OVFParameter.xbase: 1.5})
+assert mapped["Title"] == "mapping" and mapped["xbase"] == 1.5
+try:
+    mapped.update({"Title": "changed", "xbase": "invalid"})
+except TypeError:
+    pass
+else:
+    raise AssertionError("invalid mapping should fail")
+assert mapped["Title"] == "mapping"
+try:
+    field.header.update({"Title": "changed", "xnodes": 5})
+except AttributeError:
+    pass
+else:
+    raise AssertionError("shape-derived field headers must be read-only")
+assert field.header.get("Title") is None
 metadata[ovf.OVFParameter.Title] = "copied metadata"
 metadata[ovf.OVFParameter.Desc] = "source description"
 metadata[ovf.OVFParameter.xbase] = 3.5
@@ -160,6 +176,13 @@ with tempfile.TemporaryDirectory() as directory:
     original = ovf.VField()
     original.data = np.arange(24, dtype=np.float32).reshape(1, 2, 4, 3)
     original.dummy_header((2.0, 3.0, 4.0))
+    coords, values = ovf.ovfcoords(original)
+    np.testing.assert_array_equal(coords[0], [1.0, 1.5, 2.0])
+    np.testing.assert_array_equal(values, original.data.reshape(-1, 3))
+    assert np.shares_memory(values, original.data)
+    centered, _ = ovf.ovfcoords(original, convention="Mumax")
+    np.testing.assert_array_equal(centered[0], [-3.0, -1.5, 0.0])
+    np.testing.assert_allclose(centered.mean(axis=0), [0, 0, 0])
     assert original.header[ovf.OVFParameter.xbase] == 1.0
     assert original.header[ovf.OVFParameter.ybase] == 1.5
     assert original.header[ovf.OVFParameter.zbase] == 2.0

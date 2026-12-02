@@ -448,6 +448,20 @@ void setHeaderValue(VField::OVFHeader& header, nb::handle identifier,
     throw nb::key_error("OVF service parameters do not store header values");
 }
 
+void updateHeader(SegmentHeader& destination, nb::object mapping)
+{
+    VField::OVFHeader updated{destination.header()};
+    for(nb::handle item : mapping.attr("items")())
+    {
+        nb::tuple pair = nb::cast<nb::tuple>(item);
+        const auto parameter = parameterFromObject(pair[0]);
+        if(destination.attached() && isShapeDerived(parameter))
+            throwShapeDerived(parameter);
+        setHeaderValue(updated, pair[0], nb::borrow<nb::object>(pair[1]));
+    }
+    destination.header() = std::move(updated);
+}
+
 template<typename T>
 [[nodiscard]] nb::object dataView(VField::VField& field, nb::handle owner)
 {
@@ -821,6 +835,13 @@ NB_MODULE(_native, module)
     nb::class_<SegmentHeader>(module, "SegmentHeader")
         .def(nb::init<>())
         .def(nb::init<VField::OVFVersion>())
+        .def("__init__", [](SegmentHeader* self, nb::object mapping) {
+            SegmentHeader result;
+            updateHeader(result, std::move(mapping));
+            new (self) SegmentHeader(std::move(result));
+        }, nb::arg("mapping"))
+        .def("update", &updateHeader, nb::arg("mapping"),
+             "Atomically update header values from a mapping.")
         .def("__contains__", [](const SegmentHeader& proxy, nb::handle key) {
             try { return proxy.header().contains(parameterFromObject(key)); }
             catch(const nb::builtin_exception& error) {
