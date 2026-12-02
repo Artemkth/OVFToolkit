@@ -1323,7 +1323,7 @@ int batchMain(int argc, char** argv)
     {
         auto headers = spectrumHeaders(head, frequencyCount, frequencyIncrement);
         auto prepared = VField::OVFStreamWriter::create(
-            outputPath, headers, sizeof(float));
+            outputPath, headers, VField::ScalarType::Float32);
         if(!prepared)
         {
             std::cerr << "Unable to prepare spectrum output: "

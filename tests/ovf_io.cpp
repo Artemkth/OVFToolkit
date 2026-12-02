@@ -230,7 +230,7 @@ int main(int argc, char** argv)
     std::vector<VField::OVFHeader> streamHeaders{streamHeader, streamHeader};
     streamHeaders[1].set(VField::OVFParameter::Desc, "second streamed segment");
     auto streaming = VField::OVFStreamWriter::create(
-        workingDir + "streamed.ovf", streamHeaders, sizeof(float));
+        workingDir + "streamed.ovf", streamHeaders, VField::ScalarType::Float32);
     if(!streaming)
     {
         std::cerr << "Could not prepare streaming OVF output: "
@@ -272,7 +272,7 @@ int main(int argc, char** argv)
 
     auto invalidStreaming = VField::OVFStreamWriter::create(
         workingDir + "invalid-streamed.ovf", std::span{streamHeaders}.first(1),
-        sizeof(float));
+        VField::ScalarType::Float32);
     std::array<float, 2> wrongDimension{1, 2};
     if(!invalidStreaming ||
        invalidStreaming->segment(0).write(
@@ -285,7 +285,7 @@ int main(int argc, char** argv)
 
     auto doubleStreaming = VField::OVFStreamWriter::create(
         workingDir + "double-streamed.ovf", std::span{streamHeaders}.first(1),
-        sizeof(double));
+        VField::ScalarType::Float64);
     std::array<double, 6> doubleStream{1.25, 2.5, 3.75, 5, 6.25, 7.5};
     using DoubleStreamView = VField::md::mdspan<
         const double, VField::md::dextents<std::size_t, 2>,

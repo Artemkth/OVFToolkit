@@ -254,11 +254,15 @@ namespace VField
                        not header.contains(std::get<OVFParameter>(target));
               }) | std::views::transform( [](const StepDescriptor& desc) { return paramName( std::get<OVFParameter>(desc.target) ); } )
         };
-        if (not missingParameters.empty())
-          return std::unexpected( 
-              WriteError{ WriteErrorCode::InvalidHeader,
-              std::format("Folowing parameters are required but are missing from the header: {:n:s}; aborting write!", missingParameters) }
-            ); 
+        std::string missingNames;
+        for (const auto name : missingParameters)
+        {
+          if (!missingNames.empty()) missingNames += ", ";
+          missingNames += name;
+        }
+        if (!missingNames.empty())
+          return std::unexpected(WriteError{WriteErrorCode::InvalidHeader,
+              std::format("Missing required header parameters: {}", missingNames)});
 
         out << std::setprecision( _header_precision );
         //and finally output
