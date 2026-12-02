@@ -420,6 +420,8 @@ namespace VField
       if (auto dataResult = writeBinaryData(out, field.rawVariantView(), requiresBSwap(version)); not dataResult)
         return std::unexpected(dataResult.error());
 
+      out << "# End: Segment";
+
       return {};
     }
 
