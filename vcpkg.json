@@ -1,6 +1,5 @@
 {
   "dependencies": [
-    "boost-endian",
     "boost-program-options",
     "tbb"
   ],

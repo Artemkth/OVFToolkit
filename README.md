@@ -31,19 +31,19 @@ python -m pip install .
 
 Published ABI3 wheels require only Python 3.12 or newer and NumPy. Python 3.10
 and 3.11 remain supported through source installation, which additionally needs
-a C++23 compiler, Boost headers, and Python development headers. Install those
+a C++23 compiler and Python development headers. Install those
 prerequisites with one of:
 
 ```sh
 # Debian, Ubuntu, and derivatives
 sudo apt update
-sudo apt install build-essential libboost-dev python3-dev python3-venv
+sudo apt install build-essential python3-dev python3-venv
 
 # Arch Linux and derivatives
-sudo pacman -S --needed base-devel boost python
+sudo pacman -S --needed base-devel python
 
 # Fedora
-sudo dnf install gcc-c++ boost-devel python3-devel
+sudo dnf install gcc-c++ python3-devel
 ```
 
 The Python build frontend supplies nanobind and a sufficiently recent CMake in

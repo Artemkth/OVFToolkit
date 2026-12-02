@@ -11,8 +11,7 @@
 #include<format>
 #include"OVFParser.h"
 #include"OVFDictionary.h"
-//boost endian conversion library setup
-#include<boost/endian/conversion.hpp>
+#include "OVFEndian.h"
 #include<cstdint>
 
 namespace VField{
@@ -765,10 +764,8 @@ namespace VField{
                     float test{};
                     file.read( reinterpret_cast<std::istream::char_type *>(&test), 
                                sizeof(float)/sizeof(std::istream::char_type) );
-                    if( (version == OVFVersion::OVF1 && boost::endian::order::native == boost::endian::order::little) ||
-                        (version == OVFVersion::OVF2 && boost::endian::order::native == boost::endian::order::big) )
-                        boost::endian::endian_reverse_inplace(*reinterpret_cast<std::uint32_t*>(&test));
-                        //WARNING: causes warning in gcc :'(
+                    if(requiresBSwap(version))
+                        test = byteSwap(test);
                     if(test != TestVal<float>)
                     {
                         if(log!="") log += "\n";
@@ -785,10 +782,9 @@ namespace VField{
                         log+= "readData: Unexpected end of data";
                         return log;
                     }
-                    if( (version == OVFVersion::OVF1 && boost::endian::order::native == boost::endian::order::little) ||
-                        (version == OVFVersion::OVF2 && boost::endian::order::native == boost::endian::order::big) )
-                        for(std::size_t i =0; i < importDepth; i++)
-                            boost::endian::endian_reverse_inplace(*reinterpret_cast<std::uint32_t*>(buffer.get() + i));
+                    if(requiresBSwap(version))
+                        for(std::size_t i = 0; i < importDepth; ++i)
+                            buffer[i] = byteSwap(buffer[i]);
                     out.adoptData(std::move(buffer), importDepth);
                     return log; 
                 }
@@ -797,9 +793,8 @@ namespace VField{
                     double test{};
                     file.read( reinterpret_cast<std::istream::char_type *>(&test), 
                                sizeof(double)/sizeof(std::istream::char_type) );
-                    if( (version == OVFVersion::OVF1 && boost::endian::order::native == boost::endian::order::little) ||
-                        (version == OVFVersion::OVF2 && boost::endian::order::native == boost::endian::order::big) )
-                        boost::endian::endian_reverse_inplace(*reinterpret_cast<std::uint64_t*>(&test));
+                    if(requiresBSwap(version))
+                        test = byteSwap(test);
                     if(test != TestVal<double>)
                     {
                         if(log!="") log += "\n";
@@ -816,10 +811,9 @@ namespace VField{
                         log+= "readData: Unexpected end of data";
                         return log;
                     }
-                    if( (version == OVFVersion::OVF1 && boost::endian::order::native == boost::endian::order::little) ||
-                        (version == OVFVersion::OVF2 && boost::endian::order::native == boost::endian::order::big) )
-                        for(std::size_t i =0; i < importDepth; i++)
-                            boost::endian::endian_reverse_inplace(*reinterpret_cast<std::uint64_t*>(buffer.get() + i));
+                    if(requiresBSwap(version))
+                        for(std::size_t i = 0; i < importDepth; ++i)
+                            buffer[i] = byteSwap(buffer[i]);
                     out.adoptData(std::move(buffer), importDepth);
                     return log; 
                 }

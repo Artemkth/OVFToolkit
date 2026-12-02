@@ -106,13 +106,9 @@ endif()
 
 # also need some parallelization libs
 find_package(Threads REQUIRED)
-# The parser only needs Boost headers. Command-line tools additionally use
-# program_options, which should not be a build dependency of Python wheels.
-# Use CMake's FindBoost module so header-only distro packages remain usable;
-# manylinux's boost-devel does not ship BoostConfig.cmake.
+# Only the command-line tools use Boost.Program_options.
 cmake_policy(PUSH)
 cmake_policy(SET CMP0167 OLD)
-find_package(Boost 1.58.0 REQUIRED)
 set(OVFTOOLKIT_BUILD_TOOLS_ENABLED OFF)
 if(NOT OVFTOOLKIT_BUILD_TOOLS STREQUAL "OFF")
     find_package(Boost 1.58.0 COMPONENTS program_options QUIET)
@@ -301,9 +297,6 @@ target_include_directories(ovfparser PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/OVFParser>
     $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/OVFParser>
     $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}>
-    PRIVATE
-    #boost for building internals
-    "${Boost_INCLUDE_DIRS}"
     )
 
 if(NOT OVFTOOLKIT_HAS_STD_MDSPAN)

@@ -229,11 +229,6 @@ jobs:
           CIBW_CONFIG_SETTINGS: >-
             wheel.py-api=cp312
             cmake.define.OVFTOOLKIT_PYTHON_STABLE_ABI=ON
-          CIBW_BEFORE_ALL_LINUX: >-
-            if command -v dnf >/dev/null 2>&1;
-            then dnf install -y boost-devel;
-            else yum install -y boost-devel;
-            fi
         run: python -m cibuildwheel --output-dir wheelhouse
       - uses: actions/upload-artifact@v6
         with:
