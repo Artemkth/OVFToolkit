@@ -156,7 +156,7 @@ namespace VField {
         [[nodiscard]] static std::expected<OVFStreamWriter, WriteError>
           create(const std::filesystem::path& path,
                  std::span<const OVFHeader> headers,
-                 std::size_t scalarSizeBytes = sizeof(float));
+                 ScalarType sType = ScalarType::Float32);
 
         /** @return Number of prepared output segments. */
         [[nodiscard]] std::size_t segmentCount() const noexcept;

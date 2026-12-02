@@ -1,4 +1,4 @@
-#include<variant>
+#bnrwinclude<variant>
 #include<algorithm>
 #include<vector>
 #include<array>
@@ -15,6 +15,7 @@
 #include"OVFDictionary.h"
 //endian conversion
 #include<boost/endian/conversion.hpp>
+#include<bit>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -261,6 +262,7 @@ namespace VField
 
         out << std::setprecision( _header_precision );
         //and finally output
+        out << "# Begin: Header\n";
         const auto fileWriteSuccess{
           [&]<std::size_t... I>(std::index_sequence<I...>){
             //iterate over recipe steps
@@ -271,6 +273,7 @@ namespace VField
                      or writeField<ver, recipeListing, I>(out, header)) and ... );
           }(std::make_index_sequence<recipeListing.size()>{})
         };
+        out <<"# End: Header\n";
 
         if (not fileWriteSuccess)
           return std::unexpected( 
@@ -281,34 +284,100 @@ namespace VField
     //and a template binary data writer
     template<typename T>
     struct UintAnalogue {};
-    template<> struct UintAnalogue<float> {using type = std::uint32_t;};
-    template<> struct UintAnalogue<double> {using type = std::uint64_t;};
+    template<typename T>
+      requires(sizeof(T) == sizeof(std::uint16_t))
+      struct UintAnalogue<T> {using type = std::uint16_t;};
+    template<typename T> 
+      requires(sizeof(T) == sizeof(std::uint32_t))
+      struct UintAnalogue<T> {using type = std::uint32_t;};
+    template<typename T>
+      requires(sizeof(T) == sizeof(std::uint64_t))
+      struct UintAnalogue<T> {using type = std::uint64_t;};
+    template<typename T>
+      using UintAnalogue_t = typename UintAnalogue<T>::type;
 
+    template<ScalarType S>
+      concept HasFloatType = requires {
+        typename ScalarType_t<S>;
+        requires std::floating_point<ScalarType_t<S>>;
+      };
+
+    static_assert(
+        []<std::size_t... I>(std::index_sequence<I...>) {
+          return (HasFloatType<SupportedFloatTypes[I]> and ...);
+        }(std::make_index_sequence<SupportedFloatTypes.size()>{}),
+        "Missing scalar type mapping!"
+      );
 
     template<typename T>
-      inline void WriteBinaryData(std::ostream& out, const OVFVersion& version, const VField& field)
+      requires std::is_trivially_copyable_v<T>
+      constexpr T byteSwap(T val)
       {
-        //TODO: port to std::endian
-        auto tVal {TestVal<T>};
-        std::vector<T> buff;
-        const T* outData = field.data<T>();
-        if( (boost::endian::order::native == boost::endian::order::little && version == OVFVersion::OVF1) ||
-            boost::endian::order::native == boost::endian::order::big )
+        if constexpr(sizeof(T) == 1)
+          return val;
+        else if constexpr(requires {typename UintAnalogue_t<T>; })
+          return std::bit_cast<T>(std::byteswap(std::bit_cast<UintAnalogue_t<T>>(val)) );
+        else
         {
-          buff = field.dataCopy<T>();
-          outData = buff.data();
-          boost::endian::endian_reverse_inplace( *reinterpret_cast<typename UintAnalogue<T>::type*>(&tVal) );
+          auto bytes = std::bit_cast<
+            std::array<std::byte, sizeof(T)>>(val);
+          std::ranges::reverse(bytes);
+
+          return std::bit_cast<T>(bytes);
         }
-        out.write(reinterpret_cast<const std::ostream::char_type*>(&tVal), 
-            sizeof(T)/sizeof(std::ostream::char_type));
-        for(T& value: buff)
-          boost::endian::endian_reverse_inplace(
-              *reinterpret_cast<typename UintAnalogue<T>::type*>(&value));
-        const char* outBuff = reinterpret_cast<const std::ostream::char_type*>(outData);
-        out.write(outBuff, static_cast<std::streamsize>(field.dataSizeBytes()));
       }
 
-    auto getHeaderWriter(const VField& field) -> std::expected<std::pair<OVFVersion, decltype(&writeHeader<SupportedVersions[0]>)>, WriteError>
+    inline constexpr auto requiresBSwap(OVFVersion ver)
+    { return std::endian::native != (ver == OVFVersion::OVF1? std::endian::big : std::endian::little); }
+
+
+    auto writeBinaryData(std::ostream& out, ConstSpanVariant_t arr, bool swapRequired = false, bool onlyData = false)
+    {
+      return std::visit(
+          [&out, swapRequired, onlyData](const auto& span) -> WriteResult
+          {
+            using spanType = std::remove_cvref_t<decltype(span)>;
+            if constexpr(std::is_same_v<spanType, std::monostate>)
+              return std::unexpected(WriteError{
+                  WriteErrorCode::InvalidField, "No data to output in the storage!" });
+
+            else
+            {
+              using T = std::remove_cv_t<typename spanType::element_type>;
+              auto testVal {TestVal<T>};
+
+              std::vector<T> buffer;
+              std::span localSpan {span};
+              if (swapRequired)
+              {
+                testVal = byteSwap(testVal);
+
+                buffer.resize(span.size());
+                std::ranges::transform(span, buffer.begin(),
+                    [](T value) { return byteSwap(value); });
+
+                localSpan = buffer;
+              }
+
+              if(not onlyData)
+              {
+                out << std::format("# Begin: Data Binary {}\n", sizeof(T));
+                out.write(reinterpret_cast<const std::ostream::char_type*>(&testVal), sizeof(T));
+              }
+              out.write(reinterpret_cast<const std::ostream::char_type*>(localSpan.data()), sizeof(T)*localSpan.size());
+              if(not onlyData)
+                out << std::format("# End: Data Binary\n");
+
+              if( not out.good() )
+                return std::unexpected(WriteError{
+                    WriteErrorCode::StreamFailure, "File system error occured while writing the binary data!"});
+
+              return {};
+            }
+          }, arr);
+    }
+
+    auto getHeaderWriter(const OVFHeader& head) -> std::expected<std::pair<OVFVersion, decltype(&writeHeader<SupportedVersions[0]>)>, WriteError>
     {
       //start with defining the static LUT for the header writer
       static constexpr auto HeaderWriters {
@@ -317,11 +386,11 @@ namespace VField
           }(std::make_index_sequence<SupportedVersions.size()>{})
       };
 
-      if( not field.header().contains<OVFParameter::VersionString>() )
+      if( not head.contains<OVFParameter::VersionString>() )
         return std::unexpected(WriteError{ WriteErrorCode::InvalidHeader,
             "The header doesn't have version defined! VersionString was not set!" });
 
-      const auto version { field.header().version() };
+      const auto version { head.version() };
       const auto it { std::ranges::find(SupportedVersions, version) };
       if ( it == SupportedVersions.cend())
         return std::unexpected(WriteError{WriteErrorCode::UnsupportedVersion,
@@ -337,40 +406,20 @@ namespace VField
             WriteErrorCode::InvalidField,
             "The vector field is not weakly addressable"});
 
-      const auto lookupRes { getHeaderWriter(field) };
+      const auto lookupRes { getHeaderWriter(field.header()) };
       if (not lookupRes)
         return std::unexpected(lookupRes.error());
       
       const auto [version, writer]  = lookupRes.value();
 
-      out << "# Begin: Segment\n# Begin: Header\n";
-      auto headerResult = writer(out, field.header());
-      if (not headerResult)
+      out << "# Begin: Segment\n";
+      
+      if (auto headerResult = writer(out, field.header()); not headerResult)
         return std::unexpected( headerResult.error() );
 
-      out << "# End: Header\n# Begin: Data binary "<<field.scalarSizeBytes() << "\n";
-      switch(field.scalarType())
-      {
-        //TODO: bake in supported type lookup table
-        case VField::ScalarType::Float32:
-          WriteBinaryData<float>(out, version, field);
-          break;
-        case VField::ScalarType::Float64:
-          WriteBinaryData<double>(out, version, field);
-          break;
-        default:
-          return std::unexpected( WriteError{
-              WriteErrorCode::InvalidField,
-              std::format("The array data type is unimplemented, or the array is empty!") });
-      }
+      if (auto dataResult = writeBinaryData(out, field.rawVariantView(), requiresBSwap(version)); not dataResult)
+        return std::unexpected(dataResult.error());
 
-      out << "# End: Data binary " <<field.scalarSizeBytes() << "\n" << "# End: Segment";
-      out.flush();
-      if(!out.good())
-        return std::unexpected(WriteError{
-            WriteErrorCode::StreamFailure,
-            "File status bad after finishing the work!"
-          });
       return {};
     }
 
@@ -394,6 +443,7 @@ namespace VField
             result.error().segment = 0;
             return result;
         }
+        output.flush();
         if(!output.good())
             return std::unexpected(WriteError{
                 WriteErrorCode::StreamFailure, "Failed while writing output file", path});
@@ -412,8 +462,9 @@ namespace VField
         std::filesystem::path path{};
         std::fstream output{};
         std::vector<Region> regions{};
-        std::size_t scalarSizeBytes{};
+        ScalarType scalarType{};
         OVFVersion version{OVFVersion::Unknown};
+        bool needSwap {false};
         std::mutex mutex{};
         bool closed{};
     };
@@ -556,61 +607,69 @@ namespace VField
 
     std::expected<OVFStreamWriter, WriteError> OVFStreamWriter::create(
         const std::filesystem::path& path, std::span<const OVFHeader> headers,
-        std::size_t scalarSizeBytes)
+        ScalarType sType)
     {
         if(headers.empty())
             return std::unexpected(WriteError{
                 WriteErrorCode::EmptyInput, "No segment headers were provided", path});
-        if(scalarSizeBytes != sizeof(float) && scalarSizeBytes != sizeof(double))
+        if( std::ranges::find(SupportedFloatTypes, sType) != SupportedFloatTypes.cend() )
             return std::unexpected(WriteError{
                 WriteErrorCode::InvalidField,
                 "Binary OVF streaming supports only 4-byte and 8-byte scalars", path});
 
-        if(!headers.front().contains(OVFParameter::VersionString))
-            return std::unexpected(WriteError{
-                WriteErrorCode::InvalidHeader,
-                "The first segment has no OVF version signature", path, 0});
-        const auto version = headers.front().version();
-        if(version != OVFVersion::OVF1 && version != OVFVersion::OVF2)
-            return std::unexpected(WriteError{
-                WriteErrorCode::UnsupportedVersion,
-                "Streaming output supports OVF versions 1 and 2", path, 0});
-        auto state = std::make_unique<OVFSegmentSink::State>();
-        state->path = path;
-        state->scalarSizeBytes = scalarSizeBytes;
-        state->version = version;
+        if( not headers.front().contains<OVFParameter::VersionString>() )
+          return std::unexpected(WriteError{
+              WriteErrorCode::InvalidHeader, "Version string is missing from the first header! Please set the desired version!", path });
+        const auto lookupRes { getHeaderWriter(headers.front()) };
+        if (not lookupRes)
+        {
+          auto error = lookupRes.error();
+          error.path = path;
+          return std::unexpected(error);
+        }
+        const auto [version, writer] = lookupRes.value();
+
+        if( not std::ranges::all_of(headers, [version](const auto& head) { return head.version() == version; } ) )
+          return std::unexpected(WriteError{
+              WriteErrorCode::InvalidHeader, "Headers given didn't have the same version!", path });
+
+        auto state = std::unique_ptr<OVFSegmentSink::State>{
+            new OVFSegmentSink::State{
+              .path = path,
+              .scalarType = sType,
+              .version = version,
+              .needSwap = (version == OVFVersion::OVF1 and std::endian::native != std::endian::big) or std::endian::native == std::endian::little
+            }};
         state->regions.reserve(headers.size());
-        const bool precreated = prepareSparseOutput(path);
+
         auto openMode = std::ios_base::in | std::ios_base::out |
                         std::ios_base::binary;
-        if(!precreated) openMode |= std::ios_base::trunc;
+        if(!prepareSparseOutput(path)) openMode |= std::ios_base::trunc;
         state->output.open(path, openMode);
         if(!state->output.good())
             return std::unexpected(WriteError{
                 WriteErrorCode::StreamFailure, "Unable to open output file", path});
 
-        state->output << std::setprecision(8);
-        state->output << headers.front().requireAs<std::string>(OVFParameter::VersionString)
-                      << "\n# Segment count: " << headers.size() << '\n';
-        for(std::size_t segment = 0; segment < headers.size(); ++segment)
+        state->output << std::setprecision(_header_precision);
+        state->output << std::format( "{}\n# Segment count: {}\n",
+            headers.front().lookup<OVFParameter::VersionString>().value().get(), headers.size());
+
+        for(const auto& [i, head]: std::ranges::enumerate_view(headers))
         {
-            const auto& header = headers[segment];
-            const auto versionLookupResult { getHeaderWriter(segment) };
-            if(header.version() != version)
-                return std::unexpected(WriteError{
-                    WriteErrorCode::IncompatibleVersions,
-                    "All segments must declare the same OVF version", path, segment});
-            const auto pointCount = header.pointCount();
-            const auto pointDimension = header.pointDimension();
+            const auto pointCount = head.pointCount();
+            const auto pointDimension = head.pointDimension();
             if(!pointCount || !pointDimension)
                 return std::unexpected(WriteError{
                     WriteErrorCode::InvalidHeader,
-                    "Segment header has no determinate point shape", path, segment});
-            if(segment != 0) state->output << '\n';
-            state->output << "# Begin: Segment\n# Begin: Header\n";
-            if(auto result = writeHeader(state->output, version, header); !result)
-                return result.error();
-            state->output << "# End: Header\n# Begin: Data binary "
+                    "Segment header has no determinate point shape", path, i});
+            if(i != 0) state->output << '\n';
+            state->output << "# Begin: Segment\n";
+            if(auto result = writer(state->output, head); !result)
+            {
+              result.error().path = path;
+              return std::unexpected(result.error());
+            }
+            state->output << "# Begin: Data binary "
                           << scalarSizeBytes << '\n';
 
             if(scalarSizeBytes == sizeof(float))
@@ -638,7 +697,7 @@ namespace VField
             if(offset < 0 || *pointCount > std::numeric_limits<std::size_t>::max() / *pointDimension)
                 return std::unexpected(WriteError{
                     WriteErrorCode::InvalidHeader,
-                    "Segment payload size is not representable", path, segment});
+                    "Segment payload size is not representable", path, i});
             const auto scalarCount = *pointCount * *pointDimension;
             if(scalarCount > static_cast<std::size_t>(
                     std::numeric_limits<std::streamoff>::max()) / scalarSizeBytes)
@@ -654,7 +713,7 @@ namespace VField
             if(!state->output.good())
                 return std::unexpected(WriteError{
                     WriteErrorCode::StreamFailure,
-                    "Failed while preparing segment payload regions", path, segment});
+                    "Failed while preparing segment payload regions", path, i});
         }
         state->output.flush();
         if(!state->output.good())
