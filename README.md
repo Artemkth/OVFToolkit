@@ -13,6 +13,47 @@ than the total file size.
 
 ## Python package
 
+Optional conversion and visualization dependencies can be installed with:
+
+```sh
+pip install 'ovftoolkit[convert,plot,pyvista]'
+```
+
+`convert` provides PyVista and h5py for VTK and HDF5 export. The `pyvista`
+extra includes PyVista's Jupyter dependencies for interactive notebook plots.
+The `plot` extra installs Plotly and Matplotlib for interactive 2D plotting.
+```python
+import ovftoolkit as ovf
+import pyvista as pv
+
+# field is an ovf.VField with loaded data
+grid = ovf.to_pyvista(field)  # centered Mumax coordinates
+pv.set_jupyter_backend("trame")
+grid.slice(normal="z").plot(scalars="magnitude")
+ovf.save_vtk(field, "field.vti", convention="header")
+ovf.convert("input.ovf", "output.h5")
+```
+
+For an in-plane streamline plot coloured by magnetisation direction, use
+`ovf.plot_magnetisation_slice(field, axis="z", index=0).show()`. The axis
+can be `"x"`, `"y"`, or `"z"`; the index selects a cell layer and defaults
+to the middle. Zero and non-finite vectors are masked. Hue encodes the
+in-plane direction, and the normal component blends towards white or black.
+Plotly and Matplotlib provide the default streamlines with direction arrows;
+`density` controls their density. Set `style="arrows", stride=6` for
+sampled vectors, with larger stride producing fewer arrows. Use
+`backend="pyvista"` to obtain a PyVista plotter for manual 3D interaction.
+The PyVista streamline tracer may produce no lines at nanometre scales.
+
+Rectangular fields become VTK image cells, while irregular fields become
+points. Three-component values are registered as vectors and include a derived
+`magnitude` scalar. `convention="header"` preserves OVF coordinates. The
+default `"mumax"` centers rectangular meshes and excludes Mumax simulation
+shifts. Irregular fields require `convention="header"`. VTK output supports
+`.vti`, `.vts`, `.vtu` and `.vtp` as appropriate for the mesh. HDF5 output
+stores each segment under `/segments/NNNNNN`, with header metadata as JSON.
+Existing output files are protected unless `overwrite=True` is supplied.
+
 ### Install
 
 [OVFToolkit is available on PyPI](https://pypi.org/project/ovftoolkit/):

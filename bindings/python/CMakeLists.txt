@@ -116,9 +116,13 @@ set_target_properties(ovftoolkit_native PROPERTIES
 file(MAKE_DIRECTORY "${_python_package_build_dir}")
 configure_file(ovftoolkit/__init__.py ovftoolkit/__init__.py COPYONLY)
 configure_file(ovftoolkit/arrays.py ovftoolkit/arrays.py COPYONLY)
+configure_file(ovftoolkit/conversion.py ovftoolkit/conversion.py COPYONLY)
+configure_file(ovftoolkit/visualization.py ovftoolkit/visualization.py COPYONLY)
 configure_file(ovftoolkit/spectrum.py ovftoolkit/spectrum.py COPYONLY)
 configure_file(test_binding.py test_binding.py COPYONLY)
 configure_file(test_arrays.py test_arrays.py COPYONLY)
+configure_file(test_conversion.py test_conversion.py COPYONLY)
+configure_file(test_plot.py test_plot.py COPYONLY)
 configure_file(test_spectrum.py test_spectrum.py COPYONLY)
 target_link_libraries(ovftoolkit_native PRIVATE ovfparser)
 target_compile_options(ovftoolkit_native PRIVATE
@@ -145,6 +149,17 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME AND BUILD_TESTING)
         COMMAND "${CMAKE_COMMAND}" -E env
             "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}"
             "${Python_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}/test_arrays.py")
+    add_test(NAME PythonConversionTest
+        COMMAND "${CMAKE_COMMAND}" -E env
+            "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}"
+            "${Python_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}/test_conversion.py")
+    set_tests_properties(PythonConversionTest PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME PythonPlotTest
+        COMMAND "${CMAKE_COMMAND}" -E env
+            "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}"
+            "MPLBACKEND=Agg"
+            "${Python_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}/test_plot.py")
+    set_tests_properties(PythonPlotTest PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 if(OVFTOOLKIT_PYTHON_WHEEL)
@@ -161,6 +176,8 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/__init__.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/__init__.pyi"
     "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/arrays.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/conversion.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/visualization.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/spectrum.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/ovftoolkit/py.typed"
     DESTINATION "${_python_package_dir}" COMPONENT Python)
