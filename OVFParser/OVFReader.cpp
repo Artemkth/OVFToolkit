@@ -9,6 +9,8 @@
 #include<algorithm>
 #include<optional>
 #include<format>
+#include<sstream>
+#include<iterator>
 #include"OVFParser.h"
 #include"OVFDictionary.h"
 #include "OVFEndian.h"
@@ -209,6 +211,35 @@ namespace VField{
         //of diagnostics. Lazy-access diagnostics may be appended afterwards.
         data_->log.clear();
         path_ = path;
+        std::ifstream file(path_, std::ios_base::binary);
+        if(!file.good())
+            return std::unexpected(error(ReadErrorCode::OpenFailed, "Unable to open source file"));
+        return parse(file, loading);
+    }
+
+    ReadResult<VFieldFile> VFieldFile::open(std::istream& input)
+    {
+        VFieldFile file;
+        if(auto result = file.read(input); !result)
+            return std::unexpected(std::move(result.error()));
+        return file;
+    }
+
+    ReadResult<void> VFieldFile::read(std::istream& input)
+    {
+        path_.clear();
+        data_->log.clear();
+        std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+        if(input.bad())
+            return std::unexpected(error(ReadErrorCode::StreamFailure, "Failed to read input stream"));
+        std::istringstream buffer(std::move(bytes), std::ios_base::in | std::ios_base::binary);
+        auto result = parse(buffer, DataLoading::Eager);
+        for(auto& entry : data_->prefetch) entry = {};
+        return result;
+    }
+
+    ReadResult<void> VFieldFile::parse(std::istream& file, DataLoading loading)
+    {
 
         constexpr std::array<OVFParameter, 5> TopLevelTags{
             OVFParameter::Open,
@@ -218,7 +249,6 @@ namespace VField{
             OVFParameter::Comment
         }; 
         //first try to open the file
-        std::ifstream file(path_, std::ios_base::binary);//TODO: check if opening it as binary from the start messes with getline
         if(!file.good())
         {
             logMessage("VFieldFile::read: Unable to open source file");
@@ -389,6 +419,13 @@ namespace VField{
                             data_->prefetch.back().second,
                             loading == DataLoading::Lazy
                         );
+                    if(loading == DataLoading::Eager)
+                    {
+                        file.clear();
+                        file.seekg(pos);
+                        std::size_t count = data_->prefetch.back().second;
+                        readData(file, data_->fields.back(), std::nullopt, count, true);
+                    }
                     if(log != "")
                         logMessage(std::format(
                             "VFieldFile::read: Errors reading data at line {}:\n{}", line_cnt, log));

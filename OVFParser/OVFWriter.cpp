@@ -422,22 +422,31 @@ namespace VField
             return std::unexpected(WriteError{
                 WriteErrorCode::StreamFailure, "Unable to open output file", path});
 
+        auto result = writeOVF(output, field);
+        output.flush();
+        if(!result) result.error().path = path;
+        else if(!output.good())
+            return std::unexpected(WriteError{
+                WriteErrorCode::StreamFailure, "Failed while writing output file", path});
+        return result;
+    }
+
+    WriteResult writeOVF(std::ostream& output, const VField& field)
+    {
         const auto versionStringContainer { field.header().lookup<OVFParameter::VersionString>() };
         if( not versionStringContainer )
           return std::unexpected( WriteError{
-              WriteErrorCode::InvalidHeader, "No version string was provided in header/no version set! Aborting!", path} );
+              WriteErrorCode::InvalidHeader, "No version string was provided in header/no version set! Aborting!"} );
         output << std::format("{}\n# Segment count: 1\n", versionStringContainer.value().get() );
         auto result = writeSegment(output, field);
         if(!result)
         {
-            result.error().path = path;
             result.error().segment = 0;
             return result;
         }
-        output.flush();
         if(!output.good())
             return std::unexpected(WriteError{
-                WriteErrorCode::StreamFailure, "Failed while writing output file", path});
+                WriteErrorCode::StreamFailure, "Failed while writing output file"});
         return {};
     }
 

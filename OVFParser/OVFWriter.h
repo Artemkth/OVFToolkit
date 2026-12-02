@@ -49,6 +49,8 @@ namespace VField {
     /** @brief Write one field as a single-segment OVF file. */
     OVFPARSER_EXPORT WriteResult writeOVF(const std::filesystem::path& path,
                                           const VField& field);
+    /** @brief Write one complete OVF file to a stream. */
+    OVFPARSER_EXPORT WriteResult writeOVF(std::ostream& output, const VField& field);
 
     class OVFStreamWriter;
 
@@ -179,19 +181,19 @@ namespace VField {
     template<std::ranges::forward_range Range>
       requires std::same_as<
           std::remove_cvref_t<std::ranges::range_reference_t<Range>>, VField>
-    WriteResult writeOVF(const std::filesystem::path& path, Range&& fields)
+    WriteResult writeOVF(std::ostream& output, Range&& fields)
     {
         auto begin = std::ranges::begin(fields);
         const auto end = std::ranges::end(fields);
         if(begin == end)
             return std::unexpected(WriteError{
-                WriteErrorCode::EmptyInput, "No segments were provided", path});
+                WriteErrorCode::EmptyInput, "No segments were provided"});
 
         const auto& firstHeader = (*begin).header();
         if(!firstHeader.contains(OVFParameter::VersionString))
             return std::unexpected(WriteError{
                 WriteErrorCode::InvalidHeader,
-                "The first segment has no OVF version signature", path, 0});
+                "The first segment has no OVF version signature", {}, 0});
         const auto version = firstHeader.version();
 
         std::size_t count{};
@@ -201,15 +203,9 @@ namespace VField {
                field.header().version() != version)
                 return std::unexpected(WriteError{
                     WriteErrorCode::IncompatibleVersions,
-                    "All segments must declare the same OVF version", path, count});
+                    "All segments must declare the same OVF version", {}, count});
             ++count;
         }
-
-        std::ofstream output(path, std::ios_base::out | std::ios_base::binary |
-                                   std::ios_base::trunc);
-        if(!output.good())
-            return std::unexpected(WriteError{
-                WriteErrorCode::StreamFailure, "Unable to open output file", path});
 
         output << firstHeader.template requireAs<std::string>(OVFParameter::VersionString)
                << "\n# Segment count: " << count << '\n';
@@ -220,7 +216,6 @@ namespace VField {
             if(auto result = writeSegment(output, field); !result)
             {
                 auto failure = std::move(result.error());
-                failure.path = path;
                 failure.segment = segment;
                 return std::unexpected(std::move(failure));
             }
@@ -228,8 +223,26 @@ namespace VField {
         }
         if(!output.good())
             return std::unexpected(WriteError{
-                WriteErrorCode::StreamFailure, "Failed while writing output file", path});
+                WriteErrorCode::StreamFailure, "Failed while writing output file"});
         return {};
+    }
+
+    template<std::ranges::forward_range Range>
+      requires std::same_as<
+          std::remove_cvref_t<std::ranges::range_reference_t<Range>>, VField>
+    WriteResult writeOVF(const std::filesystem::path& path, Range&& fields)
+    {
+        std::ofstream output(path, std::ios_base::out | std::ios_base::binary |
+                                   std::ios_base::trunc);
+        if(!output)
+            return std::unexpected(WriteError{
+                WriteErrorCode::StreamFailure, "Unable to open output file", path});
+        auto result = writeOVF(output, std::forward<Range>(fields));
+        output.flush();
+        if(!result) result.error().path = path;
+        else if(!output) return std::unexpected(WriteError{
+            WriteErrorCode::StreamFailure, "Failed while writing output file", path});
+        return result;
     }
 
 } // namespace VField

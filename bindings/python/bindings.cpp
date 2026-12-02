@@ -20,6 +20,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -886,6 +887,32 @@ NB_MODULE(_native, module)
     nb::class_<VField::VField>(module, "VField")
         .def(nb::init<>())
         .def(nb::init<VField::OVFVersion>())
+        .def("to_bytes", [](const VField::VField& source) {
+            VField::VField field{source};
+            field.deduceRecursively(5);
+            if(const auto validation = field.validate(); !validation)
+                throw nb::value_error(validation.error().report.c_str());
+            std::ostringstream stream(std::ios::out | std::ios::binary);
+            if(auto result = VField::writeOVF(stream, field); !result)
+                throwWriteError(result.error());
+            const auto bytes = stream.str();
+            return nb::bytes(bytes.data(), bytes.size());
+        }, "Serialize the field as a complete binary OVF file.")
+        .def_static("from_bytes", [](nb::bytes data) {
+            std::string bytes(PyBytes_AS_STRING(data.ptr()), PyBytes_GET_SIZE(data.ptr()));
+            std::istringstream stream(std::move(bytes), std::ios::in | std::ios::binary);
+            auto file = VField::VFieldFile::open(stream);
+            if(!file) throwReadError(file.error());
+            if(file->segmentCount() != 1)
+                throw nb::value_error("expected exactly one OVF segment");
+            auto field = file->copy(0);
+            if(!field) throwReadError(field.error());
+            return std::move(*field);
+        }, nb::arg("data"), "Deserialize a single-segment OVF file.")
+        .def("__reduce__", [](nb::object self) {
+            return nb::make_tuple(nb::module_::import_("ovftoolkit").attr("_restore_vfield"),
+                                  nb::make_tuple(self.attr("to_bytes")()));
+        })
         .def_prop_ro("header", [](VField::VField& field) {
             return SegmentHeader{field};
         }, nb::keep_alive<0, 1>())

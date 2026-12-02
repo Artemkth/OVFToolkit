@@ -56,6 +56,7 @@ namespace VField {
 
         [[nodiscard]] ReadResult<std::reference_wrapper<VField>>
           fetch(std::size_t index);
+        [[nodiscard]] ReadResult<void> parse(std::istream& input, DataLoading loading);
         void logMessage(const std::string& message);
         [[nodiscard]] ReadError error(ReadErrorCode code,
                                       std::string message,
@@ -84,6 +85,10 @@ namespace VField {
         [[nodiscard]] ReadResult<void>
           read(const std::filesystem::path& path,
                DataLoading loading = DataLoading::Lazy);
+
+        /** Read all remaining stream bytes and eagerly load every segment. */
+        [[nodiscard]] static ReadResult<VFieldFile> open(std::istream& input);
+        [[nodiscard]] ReadResult<void> read(std::istream& input);
 
         /** @return Path supplied to the most recent read operation. */
         [[nodiscard]] const std::filesystem::path& path() const noexcept;

@@ -1,5 +1,6 @@
 import gc
 import pathlib
+import pickle
 import tempfile
 
 import numpy as np
@@ -174,6 +175,12 @@ with tempfile.TemporaryDirectory() as directory:
     x_from_bounds, _, _ = original.meshgrid()
     np.testing.assert_allclose(x_from_bounds, x)
     original.header[ovf.OVFParameter.Title] = "Python context manager"
+
+    for restored in (ovf.VField.from_bytes(original.to_bytes()),
+                     pickle.loads(pickle.dumps(original))):
+        np.testing.assert_array_equal(restored.data, original.data)
+        assert restored.data.dtype == original.data.dtype
+        assert restored.header[ovf.OVFParameter.Title] == "Python context manager"
 
     with ovf.writer(path) as destination:
         destination.write(original)

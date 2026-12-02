@@ -1,4 +1,5 @@
 #include<iostream>
+#include<sstream>
 #include<string>
 #include<random>
 #include<chrono> //seeding with time point
@@ -103,6 +104,24 @@ int main(int argc, char** argv)
             for(std::size_t i = 0; i < pDim; i++)
                 points[point, i] /= nrm;
         }
+    }
+    {
+        std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+        if(!writeOVF(stream, testOVF)) return 40;
+        auto loaded = VField::VFieldFile::open(stream);
+        if(!loaded) { std::cerr << loaded.error().message << '\n'; return 41; }
+        if(!loaded->dataLoaded(0) || loaded->segmentCount() != 1) return 41;
+        auto field = loaded->copy(0);
+        if(!field || !field->isSameDataAs(testOVF)) return 42;
+
+        std::vector<VField::VField> fields{testOVF, testOVF};
+        std::stringstream multi(std::ios::in | std::ios::out | std::ios::binary);
+        if(!writeOVF(multi, fields)) return 43;
+        auto parsed = VField::VFieldFile::open(multi);
+        if(!parsed || parsed->segmentCount() != 2 || !parsed->dataLoaded(1))
+            return 44;
+        auto second = parsed->copy(1);
+        if(!second || !second->isSameDataAs(testOVF)) return 45;
     }
     //Mixed-version ranges are rejected without rewriting either input header.
     std::vector<VField::VField> mixedVersions{testOVF, testOVF};
