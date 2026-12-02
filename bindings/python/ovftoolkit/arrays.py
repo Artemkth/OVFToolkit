@@ -6,11 +6,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 
-def ovfcoords(field, convention: str = "header") -> tuple[NDArray, NDArray]:
+def ovfcoords(field, convention: str = "mumax") -> tuple[NDArray, NDArray]:
     """Return coordinates and values as (points, 3) and (points, components).
 
-    The header convention uses OVF cell-center coordinates. Mumax centers the
-    cuboid at zero, using its Index2Coord convention without simulation shifts.
+    Mumax centers the cuboid at zero, using its Index2Coord convention without
+    simulation shifts. The header convention uses OVF cell-center coordinates.
     Values are a view of the field data.
     """
     data = field.data
@@ -20,7 +20,7 @@ def ovfcoords(field, convention: str = "header") -> tuple[NDArray, NDArray]:
         raise TypeError("convention must be a string")
     mode = convention.casefold()
     if mode not in ("header", "mumax"):
-        raise ValueError("convention must be 'header' or 'Mumax'")
+        raise ValueError("convention must be 'header' or 'mumax'")
     grids = field.meshgrid()
     if mode == "mumax":
         grids = tuple(grid - (grid.min() + grid.max()) / 2 for grid in grids)
