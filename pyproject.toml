@@ -39,7 +39,7 @@ classifiers = [
 
 [project.optional-dependencies]
 convert = ["pyvista>=0.43", "h5py>=3"]
-pyvista = ["pyvista[jupyter]>=0.43"]
+pyvista = ["pyvista>=0.43"]
 plot = ["plotly>=5", "matplotlib>=3.6"]
 
 [project.urls]

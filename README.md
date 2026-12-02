@@ -20,16 +20,14 @@ pip install 'ovftoolkit[convert,plot,pyvista]'
 ```
 
 `convert` provides PyVista and h5py for VTK and HDF5 export. The `pyvista`
-extra includes PyVista's Jupyter dependencies for interactive notebook plots.
+extra provides PyVista for working with the returned dataset.
 The `plot` extra installs Plotly and Matplotlib for interactive 2D plotting.
 ```python
 import ovftoolkit as ovf
-import pyvista as pv
 
 # field is an ovf.VField with loaded data
 grid = ovf.to_pyvista(field)  # centered Mumax coordinates
-pv.set_jupyter_backend("trame")
-grid.slice(normal="z").plot(scalars="magnitude")
+# Use grid with PyVista's filters or plotting tools.
 ovf.save_vtk(field, "field.vti", convention="header")
 ovf.convert("input.ovf", "output.h5")
 ```
@@ -37,13 +35,19 @@ ovf.convert("input.ovf", "output.h5")
 For an in-plane streamline plot coloured by magnetisation direction, use
 `ovf.plot_magnetisation_slice(field, axis="z", index=0).show()`. The axis
 can be `"x"`, `"y"`, or `"z"`; the index selects a cell layer and defaults
-to the middle. Zero and non-finite vectors are masked. Hue encodes the
+to the nonempty layer nearest the middle. An explicitly selected empty layer
+raises `ValueError`. Zero and non-finite vectors are masked. Hue encodes the
 in-plane direction, and the normal component blends towards white or black.
 Plotly and Matplotlib provide the default streamlines with direction arrows;
 `density` controls their density. Set `style="arrows", stride=6` for
 sampled vectors, with larger stride producing fewer arrows. Use
-`backend="pyvista"` to obtain a PyVista plotter for manual 3D interaction.
-The PyVista streamline tracer may produce no lines at nanometre scales.
+`style="none"` for only the colour map, or `style="streams"` as a short
+alias for `"streamlines"`. Set `color="black"` (or any Matplotlib colour)
+for a fixed overlay colour;
+the default adapts to the background.
+Pass `theme="dark"` for a dark plot background; the default is `"light"`.
+Plot axes automatically use a shared nm, µm, mm, or m scale based on the slice
+extent and the header's mesh unit. Unrecognized mesh units are displayed as-is.
 
 Rectangular fields become VTK image cells, while irregular fields become
 points. Three-component values are registered as vectors and include a derived

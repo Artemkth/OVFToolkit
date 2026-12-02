@@ -12,7 +12,6 @@ if not importlib.util.find_spec("pyvista") or not importlib.util.find_spec("h5py
 
 import h5py
 import pyvista as pv
-from ovftoolkit.visualization import _magnetisation_slice
 
 field = ovf.VField()
 field.data = np.arange(24, dtype=np.float32).reshape(1, 2, 4, 3)
@@ -28,27 +27,6 @@ assert grid.slice(normal="z").n_cells > 0
 assert grid.glyph(orient="values", scale=False, factor=0.1).n_points > 0
 assert json.loads(grid.field_data["ovf_header_json"][0])["Title"] == "Conversion test"
 
-mag = ovf.VField()
-mag.data = np.ones((3, 4, 5, 3), dtype=np.float32)
-mag.data[1, 1, 1] = 0
-mag.data[1, 1, 2] = [0, 0, 1]
-mag.data[1, 1, 3] = [0, 0, -1]
-mag.dummy_header(1.0)
-for axis, count in (("x", 12), ("y", 15), ("z", 20)):
-    section, lines = _magnetisation_slice(mag, axis, 1, "mumax", 2)
-    assert section.n_cells == count - 1
-    assert np.all(np.isfinite(section.cell_data["direction_rgb"]))
-    assert lines.n_points > 0
-section, _ = _magnetisation_slice(mag, "z", 1, "mumax", 2)
-vectors = section.cell_data["values"]
-rgb = section.cell_data["direction_rgb"]
-np.testing.assert_allclose(rgb[np.all(vectors == [0, 0, 1], axis=1)], [[1, 1, 1]])
-np.testing.assert_allclose(rgb[np.all(vectors == [0, 0, -1], axis=1)], [[0, 0, 0]])
-empty = ovf.VField()
-empty.data = np.zeros((1, 2, 2, 3), dtype=np.float32)
-empty.dummy_header(1.0)
-section, lines = _magnetisation_slice(empty, "z", None, "mumax", 1)
-assert section.n_cells == lines.n_points == 0
 
 irregular = ovf.VField()
 irregular.data = np.array([[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]], dtype=np.float64)
