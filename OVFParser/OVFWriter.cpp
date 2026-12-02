@@ -1,4 +1,4 @@
-#bnrwinclude<variant>
+#include<variant>
 #include<algorithm>
 #include<vector>
 #include<array>
@@ -331,6 +331,27 @@ namespace VField
     { return std::endian::native != (ver == OVFVersion::OVF1? std::endian::big : std::endian::little); }
 
 
+    constexpr bool writeTestValue(std::ostream& out, ScalarType type, bool swapRequired = false)
+    {
+      auto write {
+        [&]<ScalarType S>() {
+          using T = ScalarType_t<S>;
+          auto val{TestVal<T>};
+
+          if(swapRequired)
+            val = byteSwap(val);
+
+          out.write(reinterpret_cast<const std::ostream::char_type*>(&val), sizeof(T));
+          return out.good();
+        }
+      };
+
+      return [&]<std::size_t... I>(std::index_sequence<I...>){
+        return ((type == SupportedFloatTypes[I]
+              and write.template operator()<SupportedFloatTypes[I]>()) or ...);
+      }(std::make_index_sequence<SupportedFloatTypes.size()>{});
+    }
+
     auto writeBinaryData(std::ostream& out, ConstSpanVariant_t arr, bool swapRequired = false, bool onlyData = false)
     {
       return std::visit(
@@ -501,10 +522,24 @@ namespace VField
                     state.path, segment};
         }
 
-        template<class Scalar>
+        auto typeByteSize(const ScalarType st)
+        {
+          constexpr auto bSizeIndex{
+            []<std::size_t... I>(std::index_sequence<I...>)
+            {
+              return std::array{std::pair{SupportedFloatTypes[I], sizeof(ScalarType_t<SupportedFloatTypes[I]>)} ...};
+            }(std::make_index_sequence<SupportedFloatTypes.size()>{})
+          };
+
+          const auto it = std::ranges::find(bSizeIndex, st, &decltype(bSizeIndex)::value_type::first);
+          assert(it != bSizeIndex.cend());
+          return it->second;
+        }
+
+        template<ScalarType st>
         WriteResult writeStreamPoints(OVFSegmentSink::State& state,
                                       std::size_t segment,
-                                      std::span<const Scalar> values,
+                                      std::span<const ScalarType_t<st>> values,
                                       std::size_t points,
                                       std::size_t dimension)
         {
@@ -512,11 +547,11 @@ namespace VField
             if(state.closed || segment >= state.regions.size())
                 return std::unexpected(streamError(
                     state, "The streaming OVF writer is closed", segment));
-            if(sizeof(Scalar) != state.scalarSizeBytes)
+            if(st != state.scalarType)
                 return std::unexpected(WriteError{
                     WriteErrorCode::InvalidField,
                     std::format("Segment expects {}-byte scalars, not {}-byte scalars",
-                                state.scalarSizeBytes, sizeof(Scalar)),
+                         typeByteSize(state.scalarType), sizeof(ScalarType_t<st>) ),
                     state.path, segment});
 
             auto& region = state.regions[segment];
@@ -536,26 +571,14 @@ namespace VField
                 return {};
 
             const auto scalarOffset = region.pointsWritten * region.pointDimension;
-            const auto byteOffset = region.offset + scalarOffset * sizeof(Scalar);
+            const auto byteOffset = region.offset + scalarOffset * sizeof(ScalarType_t<st>);
             state.output.seekp(static_cast<std::streamoff>(byteOffset), std::ios_base::beg);
             if(!state.output.good())
                 return std::unexpected(streamError(
                     state, "Failed to seek to the segment payload", segment));
 
-            if((boost::endian::order::native == boost::endian::order::little &&
-                state.version == OVFVersion::OVF1) ||
-               boost::endian::order::native == boost::endian::order::big)
-            {
-                std::vector<Scalar> converted(values.begin(), values.end());
-                for(auto& value : converted)
-                    boost::endian::endian_reverse_inplace(
-                        *reinterpret_cast<typename UintAnalogue<Scalar>::type*>(&value));
-                state.output.write(reinterpret_cast<const char*>(converted.data()),
-                    static_cast<std::streamsize>(converted.size() * sizeof(Scalar)));
-            }
-            else
-                state.output.write(reinterpret_cast<const char*>(values.data()),
-                    static_cast<std::streamsize>(values.size_bytes()));
+            if(const auto dataWriteResult = writeBinaryData(state.output, values, state.needSwap, true); not dataWriteResult)
+              return std::unexpected( dataWriteResult.error() );
 
             if(!state.output.good())
                 return std::unexpected(streamError(
@@ -571,12 +594,12 @@ namespace VField
     WriteResult OVFSegmentSink::writeContiguous(std::span<const float> values,
                                                 std::size_t points,
                                                 std::size_t dimension)
-    { return writeStreamPoints(*state_, segment_, values, points, dimension); }
+    { return writeStreamPoints<ScalarType::Float32>(*state_, segment_, values, points, dimension); }
 
     WriteResult OVFSegmentSink::writeContiguous(std::span<const double> values,
                                                 std::size_t points,
                                                 std::size_t dimension)
-    { return writeStreamPoints(*state_, segment_, values, points, dimension); }
+    { return writeStreamPoints<ScalarType::Float64>(*state_, segment_, values, points, dimension); }
 
     std::size_t OVFSegmentSink::pointsWritten() const noexcept
     {
@@ -617,7 +640,8 @@ namespace VField
         if( std::ranges::find(SupportedFloatTypes, sType) != SupportedFloatTypes.cend() )
             return std::unexpected(WriteError{
                 WriteErrorCode::InvalidField,
-                "Binary OVF streaming supports only 4-byte and 8-byte scalars", path});
+                "Requested an unsupported/unimplemented float type!", path} );
+        const auto scalarSizeBytes { typeByteSize(sType) };
 
         if( not headers.front().contains<OVFParameter::VersionString>() )
           return std::unexpected(WriteError{
@@ -631,7 +655,7 @@ namespace VField
         }
         const auto [version, writer] = lookupRes.value();
 
-        if( not std::ranges::all_of(headers, [version](const auto& head) { return head.version() == version; } ) )
+        if( not std::ranges::any_of(headers, [version](const auto& head) { return head.version() != version; } ) )
           return std::unexpected(WriteError{
               WriteErrorCode::InvalidHeader, "Headers given didn't have the same version!", path });
 
@@ -640,7 +664,7 @@ namespace VField
               .path = path,
               .scalarType = sType,
               .version = version,
-              .needSwap = (version == OVFVersion::OVF1 and std::endian::native != std::endian::big) or std::endian::native == std::endian::little
+              .needSwap = requiresBSwap(version)
             }};
         state->regions.reserve(headers.size());
 
@@ -652,7 +676,6 @@ namespace VField
             return std::unexpected(WriteError{
                 WriteErrorCode::StreamFailure, "Unable to open output file", path});
 
-        state->output << std::setprecision(_header_precision);
         state->output << std::format( "{}\n# Segment count: {}\n",
             headers.front().lookup<OVFParameter::VersionString>().value().get(), headers.size());
 
@@ -664,7 +687,7 @@ namespace VField
                 return std::unexpected(WriteError{
                     WriteErrorCode::InvalidHeader,
                     "Segment header has no determinate point shape", path, i});
-            if(i != 0) state->output << '\n';
+
             state->output << "# Begin: Segment\n";
             if(auto result = writer(state->output, head); !result)
             {
@@ -674,26 +697,7 @@ namespace VField
             state->output << "# Begin: Data binary "
                           << scalarSizeBytes << '\n';
 
-            if(scalarSizeBytes == sizeof(float))
-            {
-                auto test = TestVal<float>;
-                if((boost::endian::order::native == boost::endian::order::little &&
-                    version == OVFVersion::OVF1) ||
-                   boost::endian::order::native == boost::endian::order::big)
-                    boost::endian::endian_reverse_inplace(
-                        *reinterpret_cast<std::uint32_t*>(&test));
-                state->output.write(reinterpret_cast<const char*>(&test), sizeof(test));
-            }
-            else
-            {
-                auto test = TestVal<double>;
-                if((boost::endian::order::native == boost::endian::order::little &&
-                    version == OVFVersion::OVF1) ||
-                   boost::endian::order::native == boost::endian::order::big)
-                    boost::endian::endian_reverse_inplace(
-                        *reinterpret_cast<std::uint64_t*>(&test));
-                state->output.write(reinterpret_cast<const char*>(&test), sizeof(test));
-            }
+            writeTestValue( state->output, sType, state->needSwap );
 
             const auto offset = state->output.tellp();
             if(offset < 0 || *pointCount > std::numeric_limits<std::size_t>::max() / *pointDimension)
@@ -705,7 +709,7 @@ namespace VField
                     std::numeric_limits<std::streamoff>::max()) / scalarSizeBytes)
                 return std::unexpected(WriteError{
                     WriteErrorCode::InvalidHeader,
-                    "Segment payload is too large for stream offsets", path, segment});
+                    "Segment payload is too large for stream offsets", path, i});
             state->regions.push_back({static_cast<std::uint64_t>(offset),
                                       *pointCount, *pointDimension, 0});
             state->output.seekp(static_cast<std::streamoff>(scalarCount * scalarSizeBytes),
