@@ -920,7 +920,7 @@ NB_MODULE(_native, module)
             return nb::bytes(bytes.data(), bytes.size());
         }, "Serialize the field as a complete binary OVF file.")
         .def_static("from_bytes", [](nb::bytes data) {
-            std::string bytes(PyBytes_AS_STRING(data.ptr()), PyBytes_GET_SIZE(data.ptr()));
+            std::string bytes( data.c_str(), data.size() );
             std::istringstream stream(std::move(bytes), std::ios::in | std::ios::binary);
             auto file = VField::VFieldFile::open(stream);
             if(!file) throwReadError(file.error());
