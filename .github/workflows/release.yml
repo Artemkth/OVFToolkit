@@ -121,6 +121,7 @@ jobs:
     name: Locate successful Windows package
     needs: verify-release
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       actions: read
       contents: read
@@ -134,48 +135,71 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            const runs = await github.paginate(
-              github.rest.actions.listWorkflowRuns,
-              {
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                workflow_id: "ci.yml",
-                head_sha: context.sha,
-                status: "success",
-                per_page: 100,
-              },
-            );
-            if (runs.length === 0) {
-              core.setFailed(`No successful ci.yml run found for ${context.sha}`);
-              return;
-            }
-            for (const run of runs) {
-              const artifacts = await github.paginate(
-                github.rest.actions.listWorkflowRunArtifacts,
+            const deadline = Date.now() + 85 * 60 * 1000;
+            const pendingStatuses = new Set([
+              "queued", "in_progress", "waiting", "requested", "pending",
+            ]);
+            while (Date.now() < deadline) {
+              const runs = await github.paginate(
+                github.rest.actions.listWorkflowRuns,
                 {
                   owner: context.repo.owner,
                   repo: context.repo.repo,
-                  run_id: run.id,
+                  workflow_id: "ci.yml",
+                  head_sha: context.sha,
                   per_page: 100,
                 },
               );
-              const portable = artifacts.find(
-                item => !item.expired &&
-                  item.name.endsWith("windows-x64-cuda12.9-static-portable"),
+              const successfulRuns = runs.filter(
+                run => run.status === "completed" && run.conclusion === "success",
               );
-              const wheel = artifacts.find(
-                item => !item.expired &&
-                  item.name.endsWith("windows-x64-cp312-abi3-wheel"),
-              );
-              if (portable && wheel) {
-                core.setOutput("run-id", String(run.id));
-                core.setOutput("portable-artifact-name", portable.name);
-                core.setOutput("wheel-artifact-name", wheel.name);
-                return;
+              for (const run of successfulRuns) {
+                const artifacts = await github.paginate(
+                  github.rest.actions.listWorkflowRunArtifacts,
+                  {
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    run_id: run.id,
+                    per_page: 100,
+                  },
+                );
+                const portable = artifacts.find(
+                  item => !item.expired &&
+                    item.name.endsWith("windows-x64-cuda12.9-static-portable"),
+                );
+                const wheel = artifacts.find(
+                  item => !item.expired &&
+                    item.name.endsWith("windows-x64-cp312-abi3-wheel"),
+                );
+                if (portable && wheel) {
+                  core.setOutput("run-id", String(run.id));
+                  core.setOutput("portable-artifact-name", portable.name);
+                  core.setOutput("wheel-artifact-name", wheel.name);
+                  return;
+                }
               }
+
+              const pendingRuns = runs.filter(run => pendingStatuses.has(run.status));
+              if (pendingRuns.length > 0 || runs.length === 0) {
+                core.info(
+                  `Waiting for ci.yml on ${context.sha}; ` +
+                  `${pendingRuns.length} matching run(s) are still active.`,
+                );
+                await new Promise(resolve => setTimeout(resolve, 30_000));
+                continue;
+              }
+
+              const outcomes = runs
+                .map(run => `#${run.run_number}: ${run.conclusion}`)
+                .join(", ");
+              core.setFailed(
+                `ci.yml completed for ${context.sha} without the required ` +
+                `Windows artifacts (${outcomes})`,
+              );
+              return;
             }
             core.setFailed(
-              `No successful Windows package set found for ${context.sha}`,
+              `Timed out waiting for ci.yml Windows artifacts for ${context.sha}`,
             );
 
   stage-windows-wheel:
