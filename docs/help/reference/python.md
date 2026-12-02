@@ -51,15 +51,37 @@ with ovf.writer("result.ovf", segments=2) as destination:
 | `point_count` | Number of spatial points. |
 | `point_dimension` | Number of values per point. |
 | `meshgrid()` | Return `(x, y, z)` cell-centre grids shaped like `data[..., 0]`. |
+| `to_bytes()` | Deduce and validate a copy of the header and serialize one binary OVF segment as `bytes`. |
+| `VField.from_bytes(data)` | Load a single-segment OVF from `bytes`. |
 | `dummy_header(cell_size, origin=None)` | Populate rectangular-grid metadata. `cell_size` may be an isotropic scalar or an `(x, y, z)` sequence. |
 | `deduce(max_iterations=5)` | Deduce missing header fields in place and return the report. |
 | `validate()` | Validate the header and data, raising `ValueError` on failure. |
 
+`VField` also supports Python's `pickle.dumps(field)` and
+`pickle.loads(data)`, using the same OVF serialization. The header must be
+deducible and valid, and metadata is subject to the OVF representation. The
+source field is not modified.
+
 ## `SegmentHeader`
 
 `SegmentHeader` is a mutable mapping whose keys may be text names or
-`OVFParameter` values. It supports indexed access, assignment, deletion,
+`OVFParameter` values. String keys use OVF2 tokens, matched case-insensitively
+after normalization. It supports indexed access, assignment, deletion,
 iteration, `get()`, `keys()`, `values()`, and `items()`.
+
+Construct a standalone header with `SegmentHeader(mapping)`, or update an
+existing one with `header.update(mapping)`:
+
+```python
+field.header.update({
+    "Title": "Initial state",
+    ovf.OVFParameter.Desc: "Relaxed magnetisation",
+})
+```
+
+Values are checked according to the parameter type. `None` clears a value.
+Updates are atomic: an invalid entry leaves the header unchanged.
+Shape-derived fields on a header attached to a `VField` are read-only.
 
 | Member | Description |
 | --- | --- |
@@ -74,6 +96,14 @@ file versions, mesh types, and standard header fields.
 
 ## NumPy helpers
 
+### `ovfcoords(field, convention="mumax") -> (coordinates, values)`
+
+For a rectangular field, return coordinates shaped `(points, 3)` and a
+zero-copy values view shaped `(points, components)`, in z-y-x point order.
+`"mumax"` centers the mesh around zero, without simulation shifts.
+`"header"` uses the coordinates in the OVF header. The field needs grid
+dimensions and cell-coordinate metadata.
+
 ### `complex_view(data) -> numpy.ndarray`
 
 View adjacent `float32` or `float64` values as complex numbers without copying.
@@ -85,3 +115,50 @@ Reduce a multi-segment complex spectrum to spatially averaged components and
 RMS amplitude. An optional non-negative mask supplies spatial weights. Three
 components are named `mx`, `my`, and `mz`; other component counts use `m0` ...
 `mN`. The returned record array also contains `f` and `rms` fields.
+
+## Conversion and visualization
+
+Install optional dependencies with `pip install 'ovftoolkit[convert,plot]'`.
+The separate `pyvista` extra installs PyVista for working with its datasets.
+
+### `to_pyvista(field, *, convention="mumax")`
+
+Return a PyVista dataset. Rectangular data becomes `ImageData` cell data;
+irregular data becomes `PolyData` point data and requires
+`convention="header"`. Values are copied. Three-component data is registered
+as `"values"` vectors with a derived `"magnitude"` scalar. The original
+header is stored as JSON in `field_data["ovf_header_json"]`.
+
+### `save_vtk(field, path, *, convention="mumax", overwrite=False)`
+
+Save a single field as VTK XML. Rectangular fields support `.vti`, `.vts`,
+or `.vtu`; irregular fields support `.vtp` or `.vtu`. Existing files are
+protected unless `overwrite=True`.
+
+### `convert(source, destination, *, convention="header", overwrite=False)`
+
+Convert every segment from an OVF file to VTK XML or HDF5 (`.h5` or
+`.hdf5`). Multiple VTK segments become numbered files; HDF5 contains groups
+`/segments/NNNNNN`, with `values`, optional irregular `points`, and the
+`header_json` attribute. HDF5 stores the original data and header coordinates;
+the convention parameter controls VTK coordinate output.
+
+### `plot_magnetisation_slice(field, *, axis="z", index=None, convention="mumax", density=1.2, style="streamlines", stride=6, color=None, theme="light")`
+
+Return an interactive Plotly figure for a rectangular three-component field.
+`axis` is `"x"`, `"y"`, or `"z"`. The default index is the nonempty
+layer nearest the centre; an explicitly selected empty layer raises
+`ValueError`. Zero and non-finite vectors are masked.
+
+`style="streamlines"` (or `"streams"`) uses `density` to control the
+streamline density. `style="arrows"` samples vectors every `stride` cells;
+`style="none"` shows only the colour map. Hue represents the in-plane
+direction, and the normal component blends towards white or black. Overlay
+colours adapt to the local background unless a Matplotlib-compatible `color`
+is supplied. `theme` is `"light"` or `"dark"`. Axis units are selected
+from the mesh metadata and displayed extent.
+
+```python
+ovf.plot_magnetisation_slice(field, axis="z", style="arrows",
+                             stride=8, theme="dark").show()
+```

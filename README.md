@@ -130,11 +130,31 @@ shape and cell size:
 field = ovf.VField()
 field.data = array
 field.dummy_header((dx, dy, dz))
-field.header[ovf.OVFParameter.Title] = "Example"
+field.header.update({
+    "Title": "Example",
+    ovf.OVFParameter.Desc: "Initial magnetisation",
+})
 
 with ovf.writer("output.ovf") as destination:
     destination.write(field)
 ```
+
+Header mappings accept OVF2 token strings or `OVFParameter` enum members.
+Updates are type-checked and atomic. Fields derived from the data shape, such
+as `xnodes` and `valuedim`, are read-only on a field's attached header.
+
+Fields can also be serialized as OVF bytes or pickled:
+
+```python
+import pickle
+
+ovf_bytes = field.to_bytes()
+restored = ovf.VField.from_bytes(ovf_bytes)
+restored_from_pickle = pickle.loads(pickle.dumps(field))
+```
+
+Serialization deduces and validates a copy of the header and uses the OVF
+representation, so the input field is unchanged.
 
 For rectangular fields with coordinate metadata, `meshgrid()` returns
 cell-center coordinate arrays aligned with the field data:

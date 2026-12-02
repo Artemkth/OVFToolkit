@@ -106,16 +106,24 @@ namespace VField{
       Float64  ///< Data is stored as `double`.
     };
 
-    template<ScalarType>
+    /** @brief Maps a runtime scalar type to its C++ storage type.
+     *  @tparam S Scalar type to map.
+     */
+    template<ScalarType S>
       struct ScalarTypeTraits;
+    /** @brief C++ storage type corresponding to `ScalarType::Float32`. */
     template<>
       struct ScalarTypeTraits<ScalarType::Float32>{
-        using type = float;
+      using type = float; ///< Single-precision storage type.
       };
+    /** @brief C++ storage type corresponding to `ScalarType::Float64`. */
     template<>
       struct ScalarTypeTraits<ScalarType::Float64>{
-        using type = double;
+      using type = double; ///< Double-precision storage type.
       };
+    /** @brief C++ storage type for a supported scalar enum value.
+     *  @tparam S Supported scalar type.
+     */
     template<ScalarType S>
       using ScalarType_t = typename ScalarTypeTraits<S>::type;
 
@@ -497,9 +505,16 @@ namespace VField{
                 return std::span<T>{data<T>(), scalarCount()};
               }
             /**
-             * @brief Receive a variant with the correct data packaged in a span view
+             * @brief Return a variant span view of the stored scalar array.
+             * @return Mutable span alternative matching the stored type, or
+             * `std::monostate` when no array is stored.
              */
             SpanVariant_t rawVariantView() noexcept;
+            /**
+             * @brief Return an immutable variant span view of the stored array.
+             * @return Const span alternative matching the stored type, or
+             * `std::monostate` when no array is stored.
+             */
             ConstSpanVariant_t rawVariantView() const noexcept;
             /**
              * @brief Return an immutable one-dimensional view of the flat array.

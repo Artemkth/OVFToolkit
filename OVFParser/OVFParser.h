@@ -86,8 +86,17 @@ namespace VField {
           read(const std::filesystem::path& path,
                DataLoading loading = DataLoading::Lazy);
 
-        /** Read all remaining stream bytes and eagerly load every segment. */
+        /** @brief Parse all remaining bytes from a stream into a new handle.
+         *  @param input Input stream positioned at the start of an OVF file.
+         *  @return Parsed file with every segment eagerly loaded. The stream
+         *  need not support seeking.
+         */
         [[nodiscard]] static ReadResult<VFieldFile> open(std::istream& input);
+        /** @brief Replace this handle by eagerly parsing the remaining stream.
+         *  @param input Input stream positioned at the start of an OVF file.
+         *  @return Success or a diagnostic read error. The stream need not
+         *  support seeking.
+         */
         [[nodiscard]] ReadResult<void> read(std::istream& input);
 
         /** @return Path supplied to the most recent read operation. */
