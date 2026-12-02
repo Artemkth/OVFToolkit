@@ -387,7 +387,7 @@ namespace VField
               }
               out.write(reinterpret_cast<const std::ostream::char_type*>(localSpan.data()), sizeof(T)*localSpan.size());
               if(not onlyData)
-                out << std::format("# End: Data Binary\n");
+                out << std::format("# End: Data Binary {}\n", sizeof(T));
 
               if( not out.good() )
                 return std::unexpected(WriteError{
@@ -637,7 +637,7 @@ namespace VField
         if(headers.empty())
             return std::unexpected(WriteError{
                 WriteErrorCode::EmptyInput, "No segment headers were provided", path});
-        if( std::ranges::find(SupportedFloatTypes, sType) != SupportedFloatTypes.cend() )
+        if( std::ranges::find(SupportedFloatTypes, sType) == SupportedFloatTypes.cend() )
             return std::unexpected(WriteError{
                 WriteErrorCode::InvalidField,
                 "Requested an unsupported/unimplemented float type!", path} );
@@ -655,7 +655,7 @@ namespace VField
         }
         const auto [version, writer] = lookupRes.value();
 
-        if( not std::ranges::any_of(headers, [version](const auto& head) { return head.version() != version; } ) )
+        if( std::ranges::any_of(headers, [version](const auto& head) { return head.version() != version; } ) )
           return std::unexpected(WriteError{
               WriteErrorCode::InvalidHeader, "Headers given didn't have the same version!", path });
 
@@ -715,7 +715,7 @@ namespace VField
             state->output.seekp(static_cast<std::streamoff>(scalarCount * scalarSizeBytes),
                                 std::ios_base::cur);
             state->output << "# End: Data binary " << scalarSizeBytes
-                          << "\n# End: Segment";
+                          << "\n# End: Segment\n";
             if(!state->output.good())
                 return std::unexpected(WriteError{
                     WriteErrorCode::StreamFailure,
