@@ -140,23 +140,6 @@ namespace VField{
         }
 
         ~StorageArray() = default;
-        //also a convert method to swap between representations
-        inline void convert()
-        {
-          std::visit(
-              [this](const auto& token)->void
-              {
-                using TokenType = std::remove_cvref_t<decltype(token)>;
-                if constexpr(!std::is_same_v<TokenType, std::monostate>) 
-                {
-                  using T = typename TokenType::element_type;
-                  if constexpr(SupportedFloat<T>)
-                    this->array.emplace<OwnedData<T>>( this->makeCopy<T>() );
-                  else
-                    std::unreachable();
-                }
-              }, array );
-        }
 
         //data copy template
         template<typename T>
@@ -199,7 +182,7 @@ namespace VField{
       {
         if(storage_->isEmpty() || std::holds_alternative<OwnedData<T>>(storage_->array))
           return;
-        storage_->convert();
+        storage_->array.emplace<OwnedData<T>>(storage_->makeCopy<T>());
       }
 
     std::size_t VField::scalarSizeBytes() const noexcept
